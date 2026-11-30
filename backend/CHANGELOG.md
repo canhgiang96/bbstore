@@ -685,6 +685,34 @@ hơn:**
   — cần xác nhận lại với user nếu TikTok thực sự có khái niệm voucher
   riêng cần bổ sung mapping.
 
+## 32. [NGHIÊM TRỌNG] Giá vốn = 0 khi Master File ghi SKU theo từng biến thể (không phải mã cha)
+
+- **Phát hiện 2026-11-30** khi kiểm tra lại Giá vốn của Shopee, đối chiếu
+  với file quản lý SKU thật ("THEO DÕI PHÂN LOẠI HÀNG BB"): join Giá vốn
+  (`_master_join`) trước giờ CHỈ so khớp theo mã CHA (cắt bỏ phần "-N"
+  sau dấu gạch ngang của SKU phân loại hàng trong Đơn hàng, vd "A1045-1"
+  → "A1045"), rồi so với cột "SKU" của Master File.
+  - Nhưng file Master File thật của user lại ghi "SKU" theo TỪNG BIẾN THỂ
+    luôn (vd "A1045-1", "A1045-2"...), không phải mã cha (mã cha nằm ở
+    cột riêng "MÃ" mà hệ thống không đọc tới) — nên "A1045" (đã cắt) không
+    bao giờ khớp với "A1045-1" (chưa cắt) → Giá vốn join ra NULL → mặc
+    định về 0 cho MỌI dòng của Master File dạng này.
+  - Đây là lỗi áp dụng cho MỌI kênh (không riêng Shopee) hễ Master File
+    được ghi theo kiểu "mỗi dòng 1 biến thể" thay vì "mỗi dòng 1 mã cha
+    dùng chung cho các biến thể".
+  - **Đã sửa** `app/query_engine.py` (`_master_join`): join 2 lần — ưu
+    tiên so khớp CHÍNH XÁC theo SKU phân loại hàng (biến thể) trước, nếu
+    không khớp mới rơi xuống so khớp theo mã cha (cách cũ) — hỗ trợ cả 2
+    kiểu Master File (và cả file trộn lẫn cả 2 kiểu) mà không cần biết
+    trước file thuộc kiểu nào.
+  - Đã verify bằng dữ liệu Master File thật: Giá vốn SKU "A1045-1" từ 0 →
+    đúng 86.000 sau khi sửa.
+  - **Cần hành động**: mọi Report Đơn hàng có dùng Master File theo kiểu
+    "mỗi dòng 1 biến thể" cần bấm **"Chuyển đổi lại"** (hoặc chỉ cần
+    load lại Dashboard — Giá vốn tính ở QUERY TIME, không lưu cứng vào
+    Report Đơn hàng, nên không cần "Chuyển đổi lại" Report Đơn hàng,
+    chỉ cần đảm bảo Report Master File đang "Sẵn sàng").
+
 ## Việc còn để ngỏ (chưa làm, chờ thông tin)
 
 - **Đa kênh khác (Lazada,...)**: áp dụng cách làm tương tự mục 10/11 khi có

@@ -1021,6 +1021,44 @@ def test_rows_master_file_lookup_by_parent_sku(parquet_path_with_discounts, mast
     assert by_sku["B200-1"]["giaVon"] == 1 * 20000
 
 
+def test_rows_master_file_lookup_by_exact_variant_sku(parquet_path_with_discounts):
+    # Real bug found 2026-11-30 against a real Master File ("THEO DÕI
+    # PHÂN LOẠI HÀNG BB"): some Master Files have one row PER VARIANT, with
+    # "sku" already holding the full variant code (e.g. "A100-1") instead
+    # of just the parent ("A100") — joining only by parent part (the old
+    # behaviour) matched nothing for this convention, so giaVon silently
+    # defaulted to 0 for every row on a file shaped this way.
+    master_path = _write_master_parquet([
+        {"sku": "A100-1", "muc": "Áo", "phanLoaiSp": "Áo thun", "phanLoaiKho": "Kho HN", "giaVon": 10000.0},
+        {"sku": "B200-1", "muc": "Quần", "phanLoaiSp": "Quần short", "phanLoaiKho": "Kho HCM", "giaVon": 20000.0},
+    ])
+    try:
+        result = run_rows_query(parquet_path_with_discounts, page_size=10, master_source=[master_path])
+        by_sku = {r["skuVariant"]: r for r in result["rows"]}
+        assert by_sku["A100-1"]["giaVon"] == 2 * 10000  # soLuongThuc x giá vốn
+        assert by_sku["B200-1"]["giaVon"] == 1 * 20000
+    finally:
+        os.remove(master_path)
+
+
+def test_rows_master_file_exact_variant_match_wins_over_parent_match(parquet_path_with_discounts):
+    # A Master File can mix both conventions (or have a stray parent-level
+    # row left over) — the exact variant-level row must win when both
+    # exist for the same Orders line, not get averaged/overridden by the
+    # looser parent-level match.
+    master_path = _write_master_parquet([
+        {"sku": "A100-1", "muc": "Áo", "phanLoaiSp": "Áo thun", "phanLoaiKho": "Kho HN", "giaVon": 10000.0},
+        {"sku": "A100", "muc": "Khác", "phanLoaiSp": "Khác", "phanLoaiKho": "Kho khác", "giaVon": 99999.0},
+    ])
+    try:
+        result = run_rows_query(parquet_path_with_discounts, page_size=10, master_source=[master_path])
+        by_sku = {r["skuVariant"]: r for r in result["rows"]}
+        assert by_sku["A100-1"]["giaVon"] == 2 * 10000  # exact variant row, not the 99999 parent row
+        assert by_sku["A100-1"]["phanLoaiKho"] == "Kho HN"
+    finally:
+        os.remove(master_path)
+
+
 def test_rows_combo_children_get_combo_label_but_real_gia_von(
     parquet_path_with_discounts, combo_parquet_path,
 ):

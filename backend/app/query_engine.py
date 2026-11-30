@@ -309,32 +309,53 @@ def _adjustment_agg_join(con, available: set, adjustment_source) -> tuple[str, l
 def _master_join(master_source, sku_variant_expr: str) -> tuple[str, list, str, str, str, str]:
     """Returns (join_sql, join_params, muc_expr, phan_loai_sp_expr,
     phan_loai_kho_expr, gia_von_expr) to LEFT JOIN Master File cost/category
-    data into an Orders query, aliased "mf" — joined on the parent SKU of
-    the ALREADY-exploded skuVariant (post Combo explosion, if any), matching
-    the confirmed "combo children still look up their own Giá vốn" rule.
+    data into an Orders query — joined against the ALREADY-exploded
+    skuVariant (post Combo explosion, if any), matching the confirmed
+    "combo children still look up their own Giá vốn" rule.
 
-    A parent SKU can appear on more than one Master File row (color/size
-    variants each have their own "SKU phân loại" but share "SKU") — ANY_VALUE
-    picks one consistently per field rather than fanning out rows, unlike
-    the Combo join. When master_source is empty, the 4 expressions are
-    literal defaults ('' / 0) that don't reference "mf" at all — same
-    unconditionally-safe pattern as _combo_join/_cashflow_agg_join, since no
-    "mf" alias exists in the query in that case.
+    Two real Master File conventions exist and both must work: some files
+    have one row per PARENT sku shared across variants ("sku"="A100",
+    matched via its variant's parent part); others — confirmed against a
+    real file 2026-11-30 ("THEO DÕI PHÂN LOẠI HÀNG BB") — have one row per
+    VARIANT, with "sku" already holding the full variant code ("A1045-1",
+    "A1045-2", ...), not just the parent ("A1045" lives in a separate "MÃ"
+    column this importer doesn't even read). Joining only by parent part
+    (the old behaviour) silently matched nothing for that second
+    convention — "A1045" never equals "A1045-1" — so giaVon defaulted to 0
+    for every row, understating Giá vốn/overstating Lợi nhuận gộp
+    dashboard-wide, not just for Shopee — discovered while checking
+    Shopee's Giá vốn specifically, but the join itself is channel-agnostic,
+    so this fixes every channel that uploads a Master File shaped this way.
+
+    mf_variant (exact skuVariant match) is tried first; mf_parent (parent-
+    part match, the original behaviour) is the fallback when no exact
+    variant row exists — so a Master File using either convention (or a
+    mix) resolves correctly. ANY_VALUE in each subquery's GROUP BY picks
+    one consistently when more than one row shares the same key, rather
+    than fanning out rows, unlike the Combo join. When master_source is
+    empty, the 4 expressions are literal defaults ('' / 0) that don't
+    reference either alias — same unconditionally-safe pattern as
+    _combo_join/_cashflow_agg_join, since neither alias exists in the
+    query in that case.
     """
     if not master_source:
         return "", [], "''", "''", "''", "0"
-    join_sql = (
-        'LEFT JOIN ('
+    agg_select = (
         'SELECT "sku" AS mf_sku, ANY_VALUE("muc") AS mf_muc, '
         'ANY_VALUE("phanLoaiSp") AS mf_phan_loai_sp, ANY_VALUE("phanLoaiKho") AS mf_phan_loai_kho, '
         'ANY_VALUE("giaVon") AS mf_gia_von '
         'FROM read_parquet(?, union_by_name=true) GROUP BY "sku"'
-        f") mf ON split_part({sku_variant_expr}, '-', 1) = mf.mf_sku"
+    )
+    join_sql = (
+        f'LEFT JOIN ({agg_select}) mf_variant ON {sku_variant_expr} = mf_variant.mf_sku '
+        f"LEFT JOIN ({agg_select}) mf_parent ON split_part({sku_variant_expr}, '-', 1) = mf_parent.mf_sku"
     )
     return (
-        join_sql, [master_source],
-        "COALESCE(mf.mf_muc, '')", "COALESCE(mf.mf_phan_loai_sp, '')",
-        "COALESCE(mf.mf_phan_loai_kho, '')", "COALESCE(mf.mf_gia_von, 0)",
+        join_sql, [master_source, master_source],
+        "COALESCE(mf_variant.mf_muc, mf_parent.mf_muc, '')",
+        "COALESCE(mf_variant.mf_phan_loai_sp, mf_parent.mf_phan_loai_sp, '')",
+        "COALESCE(mf_variant.mf_phan_loai_kho, mf_parent.mf_phan_loai_kho, '')",
+        "COALESCE(mf_variant.mf_gia_von, mf_parent.mf_gia_von, 0)",
     )
 
 
