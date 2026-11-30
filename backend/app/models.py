@@ -156,6 +156,12 @@ class SummaryOut(BaseModel):
     facets: FacetsOut
 
 
+class PnlByChannelOut(BaseModel):
+    channels: list[str]
+    byChannel: dict[str, KpiOut]
+    total: KpiOut
+
+
 class RowsOut(BaseModel):
     rows: list[dict[str, Any]]
     total: int

@@ -1219,10 +1219,14 @@
     const seq = ++dash.summarySeq;
     const params = currentFilterParams();
     try {
-      const summary = await API.apiJson(`/api/dashboard/summary?${params.toString()}`);
+      const [summary, pnlByChannel] = await Promise.all([
+        API.apiJson(`/api/dashboard/summary?${params.toString()}`),
+        API.apiJson(`/api/dashboard/summary/by-channel?${params.toString()}`),
+      ]);
       if (seq !== dash.summarySeq) return; // a newer request already superseded this one
       renderKPIs(summary.kpis);
       renderFacets(summary.facets);
+      renderPnlByChannel(pnlByChannel);
     } catch (err) {
       console.error("Dashboard summary fetch failed:", err);
     }
@@ -1332,6 +1336,47 @@
       if (card.ordersId) el(card.ordersId).textContent = fmtOrders(card.orders(kpis));
     });
     el("kpiDoanhSoSub").textContent = `${kpis.rowCount.toLocaleString("vi-VN")} dòng dữ liệu`;
+  }
+
+  // P&L theo kênh bán hàng — one row per KPI_CARDS entry (so this table can
+  // never drift from the KPI cards above it), one column per sales channel
+  // plus a "Tổng cộng" column, reusing each card's own `label`/`value`
+  // accessor instead of a second, separately-maintained metric list.
+  function renderPnlByChannel(result) {
+    const head = el("pnlByChannelHead");
+    const body = el("pnlByChannelBody");
+    head.innerHTML = "";
+    body.innerHTML = "";
+    const channels = result.channels || [];
+
+    const thBlank = document.createElement("th");
+    head.appendChild(thBlank);
+    channels.forEach(ch => {
+      const th = document.createElement("th");
+      th.textContent = ch;
+      head.appendChild(th);
+    });
+    const thTotal = document.createElement("th");
+    thTotal.textContent = "Tổng cộng";
+    thTotal.className = "pnl-total-col";
+    head.appendChild(thTotal);
+
+    KPI_CARDS.forEach(card => {
+      const tr = document.createElement("tr");
+      const tdLabel = document.createElement("td");
+      tdLabel.textContent = card.label;
+      tr.appendChild(tdLabel);
+      channels.forEach(ch => {
+        const td = document.createElement("td");
+        td.textContent = fmtNumber(card.value(result.byChannel[ch] || {}));
+        tr.appendChild(td);
+      });
+      const tdTotal = document.createElement("td");
+      tdTotal.textContent = fmtNumber(card.value(result.total || {}));
+      tdTotal.className = "pnl-total-col";
+      tr.appendChild(tdTotal);
+      body.appendChild(tr);
+    });
   }
 
   /* ---- Detail table ---- */

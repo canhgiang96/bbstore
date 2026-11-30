@@ -282,6 +282,21 @@ tbody tr:hover { background: var(--primary-soft); }
 .page-size-picker { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--text-muted); }
 .page-size-picker select { font: inherit; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px; background: var(--surface); }
 
+/* P&L theo kênh (Tổng quan tab) — rows are KPI line items, columns are
+   sales channels + a "Tổng cộng" column, so the first cell of each row
+   (the metric label) acts as a row header and should stay readable/
+   sticky while the channel columns scroll horizontally. */
+.pnl-channel-card { margin-top: 24px; }
+.pnl-channel-table th:first-child, .pnl-channel-table td:first-child {
+  position: sticky; left: 0; background: var(--bg); font-weight: 600;
+}
+.pnl-channel-table td:not(:first-child), .pnl-channel-table th:not(:first-child) {
+  text-align: right;
+}
+.pnl-channel-table td.pnl-total-col, .pnl-channel-table th.pnl-total-col {
+  font-weight: 700; background: var(--primary-soft);
+}
+
 /* Dashboard sub-tabs (Tổng quan / Dữ liệu chi tiết) — reuses .tabs/.tab-btn */
 .subtabs { margin-bottom: 20px; }
 

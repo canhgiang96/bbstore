@@ -11,7 +11,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .. import db
 from ..deps import get_current_user
-from ..models import RowsOut, SummaryOut
+from ..models import PnlByChannelOut, RowsOut, SummaryOut
 from ..query_engine import (
     DETAIL_COLUMNS,
     GROUP_BY_COLUMNS,
@@ -20,6 +20,7 @@ from ..query_engine import (
     run_export_query,
     run_grouped_rows_query,
     run_rows_query,
+    run_summary_by_channel_query,
     run_summary_query,
 )
 
@@ -254,6 +255,34 @@ async def dashboard_summary(
     # freeze every other concurrent request for the duration.
     return await run_in_threadpool(
         run_summary_query, paths,
+        from_date=from_, to_date=to, category=category, status=status,
+        cashflow_source=cashflow_paths, combo_source=combo_paths, master_source=master_paths,
+        warehouse_type=warehouseType, item_group=itemGroup, product_type=productType, sku=sku,
+        channel_source=channel_paths, sales_channel=salesChannel,
+        kenh_nho=kenhNho, aff_source=aff_paths, inhouse_handles=inhouse_handles, adjustment_source=adjustment_paths,
+    )
+
+
+@dashboard_router.get("/summary/by-channel", response_model=PnlByChannelOut)
+async def dashboard_summary_by_channel(
+    from_: Optional[str] = Query(None, alias="from"),
+    to: Optional[str] = None,
+    category: Optional[str] = None,
+    status: list[str] = Query([]),
+    warehouseType: list[str] = Query([]),
+    itemGroup: list[str] = Query([]),
+    productType: list[str] = Query([]),
+    sku: Optional[str] = None,
+    salesChannel: list[str] = Query([]),
+    kenhNho: list[str] = Query([]),
+    user: dict = Depends(get_current_user),
+):
+    reports = await _all_ready_reports()
+    paths, cashflow_paths, combo_paths, master_paths, channel_paths, aff_paths, inhouse_handles, adjustment_paths = (
+        await _all_dashboard_sources(reports)
+    )
+    return await run_in_threadpool(
+        run_summary_by_channel_query, paths,
         from_date=from_, to_date=to, category=category, status=status,
         cashflow_source=cashflow_paths, combo_source=combo_paths, master_source=master_paths,
         warehouse_type=warehouseType, item_group=itemGroup, product_type=productType, sku=sku,

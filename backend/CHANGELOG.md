@@ -713,6 +713,34 @@ hơn:**
     Report Đơn hàng, nên không cần "Chuyển đổi lại" Report Đơn hàng,
     chỉ cần đảm bảo Report Master File đang "Sẵn sàng").
 
+## 33. Bảng "P&L theo kênh bán hàng" (tab Tổng quan)
+
+- Thêm 1 bảng mới ngay dưới các thẻ KPI ở tab Tổng quan: mỗi dòng là 1 chỉ
+  số (đúng 19 chỉ số đang có ở các thẻ KPI — Doanh số, GMV, Giảm giá,
+  Voucher, Doanh thu thuần, Phí sàn, Phí Piship, Phí AFF, NMV, Giá vốn,
+  Thuế, Lợi nhuận gộp, Tổng tiền đã thanh toán, Số tiền điều chỉnh, Số
+  tiền đã thu, Còn lại, Doanh số hủy chưa XK/hủy sau XK/hoàn...), mỗi cột
+  là 1 Kênh bán hàng + 1 cột "Tổng cộng".
+  - Dùng ĐÚNG công thức Tổng quan (Giảm giá/Voucher/Giá vốn chỉ tính cho
+    đơn GMV-status, NMV không status-scope Phí sàn/Piship/Phí AFF) —
+    KHÔNG dùng công thức "Group theo" sẵn có ở Dữ liệu chi tiết (cộng thô,
+    không status-scope), để tránh lẫn 2 kiểu công thức khác nhau vào 1
+    bảng (xem mục 18 — 2 tab vốn đã CHỦ Ý không khớp nhau khi có đơn
+    hủy/hoàn có Giảm giá/Giá vốn khác 0).
+  - Backend: tách phần SELECT tính KPI dùng chung giữa `run_summary_query`
+    (1 dòng tổng) và hàm mới `run_summary_by_channel_query` (1 dòng/kênh,
+    `GROUP BY "salesChannel"`) thành 1 hằng số SQL
+    (`_KPI_TOTALS_SELECT_SQL`) + 1 hàm dựng dict chung (`_kpi_row_to_dict`)
+    — để công thức 2 nơi không bao giờ lệch nhau theo thời gian. Endpoint
+    mới: `GET /api/dashboard/summary/by-channel` (cùng các filter với
+    `/summary`).
+  - Frontend: bảng mới tái dùng trực tiếp danh sách `KPI_CARDS` (label +
+    cách tính) làm danh sách dòng, nên không cần duy trì 1 danh sách chỉ
+    số thứ 2 có thể lệch với các thẻ KPI phía trên.
+  - File chính: `app/query_engine.py`, `app/models.py`
+    (`PnlByChannelOut`), `app/routers/dashboard.py`, `frontend/index.html`,
+    `frontend/js/app.js`, `frontend/css/style.css`.
+
 ## Việc còn để ngỏ (chưa làm, chờ thông tin)
 
 - **Đa kênh khác (Lazada,...)**: áp dụng cách làm tương tự mục 10/11 khi có
@@ -724,7 +752,7 @@ hơn:**
 
 Mỗi lần sửa `frontend/js/app.js` hoặc `frontend/index.html`, nhớ tăng số
 `?v=N` ở 2 dòng `<script src="js/...">` cuối `index.html` — nếu không trình
-duyệt có thể dùng bản JS cũ trong cache. Phiên bản hiện tại: **v=45**.
+duyệt có thể dùng bản JS cũ trong cache. Phiên bản hiện tại: **v=46**.
 
 ## 9. Tối ưu hóa code (reuse/simplification/efficiency)
 

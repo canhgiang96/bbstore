@@ -709,6 +709,101 @@ def _prepare_orders_working(
     return where_sql, params, available
 
 
+# The KPI-card formula set (Tổng quan tab) — SUM/COUNT expressions over
+# orders_working, shared between run_summary_query (one row, no grouping)
+# and run_summary_by_channel_query (one row per "salesChannel", same exact
+# expressions) so the two can never drift apart the way Tổng quan/Dữ liệu
+# chi tiết already have for discount/voucher/giaVon/nmv (see
+# _grouped_agg_sql's very different, intentionally-raw versions of these
+# same fields — reusing that one instead of this for the by-channel P&L
+# would have silently mixed Detail-table semantics into a Tổng quan view).
+# *_orders columns are COUNT(DISTINCT "orderId") over exactly the same row
+# set each KPI's own SUM/CASE above draws from, so "how many orders make up
+# this number" always matches what's actually summed — not just COUNT(*) (a
+# row is one SKU line, not one order). NMV nets out platformFee/piship/
+# phiAff, which (like their SUMs above) aren't status-scoped, so nmv_orders
+# is the union of GMV-status orders and any order with a non-zero fee.
+_KPI_TOTALS_SELECT_SQL = f"""
+    COALESCE(SUM("doanhSo"), 0) AS total,
+    COALESCE(SUM(CASE WHEN "trangThai" IN {GMV_STATUSES_SQL} THEN "originalPrice" * "soLuongThuc" ELSE 0 END), 0) AS gmv,
+    COALESCE(SUM(CASE WHEN "trangThai" = 'Hủy chưa XK' THEN "doanhSo" ELSE 0 END), 0) AS huy_chua_xk,
+    COALESCE(SUM(CASE WHEN "trangThai" = 'Hủy sau XK' THEN "doanhSo" ELSE 0 END), 0) AS huy_sau_xk,
+    COALESCE(SUM("hoanAmount"), 0) AS hoan,
+    COALESCE(SUM(CASE WHEN "trangThai" IN {GMV_STATUSES_SQL} THEN "discount" ELSE 0 END), 0) AS discount,
+    COALESCE(SUM(CASE WHEN "trangThai" IN {GMV_STATUSES_SQL} THEN "voucher" ELSE 0 END), 0) AS voucher,
+    COALESCE(SUM("platformFee"), 0) AS platform_fee,
+    COALESCE(SUM("piship"), 0) AS piship,
+    COALESCE(SUM("phiAff"), 0) AS phi_aff,
+    COALESCE(SUM("thue"), 0) AS thue,
+    COALESCE(SUM("tongTienDaThanhToan"), 0) AS tong_tien_da_thanh_toan,
+    COALESCE(SUM("soTienDieuChinh"), 0) AS so_tien_dieu_chinh,
+    COALESCE(SUM("soTienDaThu"), 0) AS so_tien_da_thu,
+    COALESCE(SUM("conLai"), 0) AS con_lai,
+    COALESCE(SUM(CASE WHEN "trangThai" IN {GMV_STATUSES_SQL} THEN "giaVon" ELSE 0 END), 0) AS gia_von,
+    COUNT(*) AS row_count,
+    COUNT(DISTINCT "orderId") AS doanh_so_orders,
+    COUNT(DISTINCT CASE WHEN "trangThai" IN {GMV_STATUSES_SQL} THEN "orderId" END) AS gmv_orders,
+    COUNT(DISTINCT CASE WHEN "trangThai" = 'Hủy chưa XK' THEN "orderId" END) AS huy_chua_xk_orders,
+    COUNT(DISTINCT CASE WHEN "trangThai" = 'Hủy sau XK' THEN "orderId" END) AS huy_sau_xk_orders,
+    COUNT(DISTINCT CASE WHEN "returnedQty" > 0 THEN "orderId" END) AS hoan_orders,
+    COUNT(DISTINCT CASE WHEN "trangThai" IN {GMV_STATUSES_SQL}
+      OR "platformFee" != 0 OR "piship" != 0 OR "phiAff" != 0 THEN "orderId" END) AS nmv_orders,
+    COUNT(DISTINCT CASE WHEN "piship" != 0 THEN "orderId" END) AS piship_orders,
+    COUNT(DISTINCT CASE WHEN "phiAff" != 0 THEN "orderId" END) AS phi_aff_orders
+"""
+
+
+def _kpi_row_to_dict(row: tuple) -> dict:
+    """Turns one _KPI_TOTALS_SELECT_SQL result row into the same "kpis" dict
+    shape run_summary_query/run_summary_by_channel_query both return —
+    doanhThuThuan/nmv/loiNhuanGop are derived here in Python rather than in
+    SQL since they're simple linear combinations of the other sums, same as
+    before this was factored out.
+    """
+    (
+        total, gmv, huy_chua_xk, huy_sau_xk, hoan, discount, voucher,
+        platform_fee, piship, phi_aff, thue,
+        tong_tien_da_thanh_toan, so_tien_dieu_chinh, so_tien_da_thu, con_lai,
+        gia_von, row_count,
+        doanh_so_orders, gmv_orders, huy_chua_xk_orders, huy_sau_xk_orders, hoan_orders,
+        nmv_orders, piship_orders, phi_aff_orders,
+    ) = row
+    doanh_thu_thuan = gmv - discount - voucher
+    nmv = doanh_thu_thuan - platform_fee - piship - phi_aff
+    loi_nhuan_gop = nmv - gia_von
+    return {
+        "doanhSo": total,
+        "gmv": gmv,
+        "huyChuaXK": huy_chua_xk,
+        "huySauXK": huy_sau_xk,
+        "hoan": hoan,
+        "discount": discount,
+        "voucher": voucher,
+        "platformFee": platform_fee,
+        "piship": piship,
+        "phiAff": phi_aff,
+        "thue": thue,
+        "tongTienDaThanhToan": tong_tien_da_thanh_toan,
+        "soTienDieuChinh": so_tien_dieu_chinh,
+        "soTienDaThu": so_tien_da_thu,
+        "conLai": con_lai,
+        "doanhThuThuan": doanh_thu_thuan,
+        "nmv": nmv,
+        "giaVon": gia_von,
+        "loiNhuanGop": loi_nhuan_gop,
+        "rowCount": row_count,
+        "doanhSoOrders": doanh_so_orders,
+        "huyChuaXKOrders": huy_chua_xk_orders,
+        "huySauXKOrders": huy_sau_xk_orders,
+        "hoanOrders": hoan_orders,
+        "gmvOrders": gmv_orders,
+        "doanhThuThuanOrders": gmv_orders,  # same row scope as GMV
+        "nmvOrders": nmv_orders,
+        "pishipOrders": piship_orders,
+        "phiAffOrders": phi_aff_orders,
+    }
+
+
 def run_summary_query(
     parquet_source, from_date=None, to_date=None, category=None, status=None,
     cashflow_source=None, combo_source=None, master_source=None,
@@ -728,55 +823,13 @@ def run_summary_query(
             kenh_nho, aff_source, inhouse_handles, adjustment_source,
         )
 
-        # *_orders columns are COUNT(DISTINCT "orderId") over exactly the
-        # same row set each KPI's own SUM/CASE above draws from, so "how
-        # many orders make up this number" always matches what's actually
-        # summed — not just COUNT(*) (a row is one SKU line, not one
-        # order). NMV nets out platformFee/piship/phiAff, which (like
-        # their SUMs above) aren't status-scoped, so nmv_orders is the
-        # union of GMV-status orders and any order with a non-zero fee.
         totals_sql = f"""
-            SELECT
-              COALESCE(SUM("doanhSo"), 0) AS total,
-              COALESCE(SUM(CASE WHEN "trangThai" IN {GMV_STATUSES_SQL} THEN "originalPrice" * "soLuongThuc" ELSE 0 END), 0) AS gmv,
-              COALESCE(SUM(CASE WHEN "trangThai" = 'Hủy chưa XK' THEN "doanhSo" ELSE 0 END), 0) AS huy_chua_xk,
-              COALESCE(SUM(CASE WHEN "trangThai" = 'Hủy sau XK' THEN "doanhSo" ELSE 0 END), 0) AS huy_sau_xk,
-              COALESCE(SUM("hoanAmount"), 0) AS hoan,
-              COALESCE(SUM(CASE WHEN "trangThai" IN {GMV_STATUSES_SQL} THEN "discount" ELSE 0 END), 0) AS discount,
-              COALESCE(SUM(CASE WHEN "trangThai" IN {GMV_STATUSES_SQL} THEN "voucher" ELSE 0 END), 0) AS voucher,
-              COALESCE(SUM("platformFee"), 0) AS platform_fee,
-              COALESCE(SUM("piship"), 0) AS piship,
-              COALESCE(SUM("phiAff"), 0) AS phi_aff,
-              COALESCE(SUM("thue"), 0) AS thue,
-              COALESCE(SUM("tongTienDaThanhToan"), 0) AS tong_tien_da_thanh_toan,
-              COALESCE(SUM("soTienDieuChinh"), 0) AS so_tien_dieu_chinh,
-              COALESCE(SUM("soTienDaThu"), 0) AS so_tien_da_thu,
-              COALESCE(SUM("conLai"), 0) AS con_lai,
-              COALESCE(SUM(CASE WHEN "trangThai" IN {GMV_STATUSES_SQL} THEN "giaVon" ELSE 0 END), 0) AS gia_von,
-              COUNT(*) AS row_count,
-              COUNT(DISTINCT "orderId") AS doanh_so_orders,
-              COUNT(DISTINCT CASE WHEN "trangThai" IN {GMV_STATUSES_SQL} THEN "orderId" END) AS gmv_orders,
-              COUNT(DISTINCT CASE WHEN "trangThai" = 'Hủy chưa XK' THEN "orderId" END) AS huy_chua_xk_orders,
-              COUNT(DISTINCT CASE WHEN "trangThai" = 'Hủy sau XK' THEN "orderId" END) AS huy_sau_xk_orders,
-              COUNT(DISTINCT CASE WHEN "returnedQty" > 0 THEN "orderId" END) AS hoan_orders,
-              COUNT(DISTINCT CASE WHEN "trangThai" IN {GMV_STATUSES_SQL}
-                OR "platformFee" != 0 OR "piship" != 0 OR "phiAff" != 0 THEN "orderId" END) AS nmv_orders,
-              COUNT(DISTINCT CASE WHEN "piship" != 0 THEN "orderId" END) AS piship_orders,
-              COUNT(DISTINCT CASE WHEN "phiAff" != 0 THEN "orderId" END) AS phi_aff_orders
+            SELECT {_KPI_TOTALS_SELECT_SQL}
             FROM orders_working
             WHERE {where_sql}
         """
-        (
-            total, gmv, huy_chua_xk, huy_sau_xk, hoan, discount, voucher,
-            platform_fee, piship, phi_aff, thue,
-            tong_tien_da_thanh_toan, so_tien_dieu_chinh, so_tien_da_thu, con_lai,
-            gia_von, row_count,
-            doanh_so_orders, gmv_orders, huy_chua_xk_orders, huy_sau_xk_orders, hoan_orders,
-            nmv_orders, piship_orders, phi_aff_orders,
-        ) = con.execute(totals_sql, params).fetchone()
-        doanh_thu_thuan = gmv - discount - voucher
-        nmv = doanh_thu_thuan - platform_fee - piship - phi_aff
-        loi_nhuan_gop = nmv - gia_von
+        row = con.execute(totals_sql, params).fetchone()
+        kpis = _kpi_row_to_dict(row)
 
         timeline_sql = f"""
             SELECT strftime("date", '%Y-%m') AS month, SUM("doanhSo") AS value
@@ -834,37 +887,7 @@ def run_summary_query(
         ) = con.execute(facets_sql).fetchone()
 
         return {
-            "kpis": {
-                "doanhSo": total,
-                "gmv": gmv,
-                "huyChuaXK": huy_chua_xk,
-                "huySauXK": huy_sau_xk,
-                "hoan": hoan,
-                "discount": discount,
-                "voucher": voucher,
-                "platformFee": platform_fee,
-                "piship": piship,
-                "phiAff": phi_aff,
-                "thue": thue,
-                "tongTienDaThanhToan": tong_tien_da_thanh_toan,
-                "soTienDieuChinh": so_tien_dieu_chinh,
-                "soTienDaThu": so_tien_da_thu,
-                "conLai": con_lai,
-                "doanhThuThuan": doanh_thu_thuan,
-                "nmv": nmv,
-                "giaVon": gia_von,
-                "loiNhuanGop": loi_nhuan_gop,
-                "rowCount": row_count,
-                "doanhSoOrders": doanh_so_orders,
-                "huyChuaXKOrders": huy_chua_xk_orders,
-                "huySauXKOrders": huy_sau_xk_orders,
-                "hoanOrders": hoan_orders,
-                "gmvOrders": gmv_orders,
-                "doanhThuThuanOrders": gmv_orders,  # same row scope as GMV
-                "nmvOrders": nmv_orders,
-                "pishipOrders": piship_orders,
-                "phiAffOrders": phi_aff_orders,
-            },
+            "kpis": kpis,
             "timeline": [{"month": m, "value": v} for m, v in timeline],
             "topProducts": [{"label": l, "value": v} for l, v in top_products],
             "categoryBreakdown": [{"label": l, "value": v} for l, v in category_breakdown],
@@ -881,6 +904,60 @@ def run_summary_query(
         }
     finally:
         con.close()
+
+
+def run_summary_by_channel_query(
+    parquet_source, from_date=None, to_date=None, category=None, status=None,
+    cashflow_source=None, combo_source=None, master_source=None,
+    warehouse_type=None, item_group=None, product_type=None, sku=None,
+    channel_source=None, sales_channel=None,
+    kenh_nho=None, aff_source=None, inhouse_handles=None, adjustment_source=None,
+) -> dict:
+    """The Tổng quan KPI set (_KPI_TOTALS_SELECT_SQL — same formulas as
+    run_summary_query, not _grouped_agg_sql's Detail-table-raw ones), broken
+    out one column per "salesChannel" for the P&L-by-channel table under
+    the Tổng quan tab's KPI cards. "total" always equals the SUM across the
+    per-channel columns (every field above is itself a SUM/COUNT, and
+    doanhThuThuan/nmv/loiNhuanGop are linear combinations of those sums —
+    so deriving "total" from the per-channel rows in Python here, rather
+    than running a second ungrouped query, is exact, not an approximation).
+    An order's rows always share one salesChannel (tagged per-Report, or via
+    "channelOverride" for the combined multi-channel file — see
+    _build_orders_working), so summing COUNT(DISTINCT orderId) across
+    channels double-counts nothing.
+    """
+    if _is_empty_source(parquet_source):
+        return {"channels": [], "byChannel": {}, "total": EMPTY_SUMMARY["kpis"]}
+
+    con = _connect()
+    try:
+        where_sql, params, _available = _prepare_orders_working(
+            con, parquet_source, from_date, to_date, category, status, warehouse_type,
+            item_group, product_type, sku, sales_channel,
+            combo_source, cashflow_source, master_source, channel_source,
+            kenh_nho, aff_source, inhouse_handles, adjustment_source,
+        )
+        by_channel_sql = f"""
+            SELECT COALESCE("salesChannel", '') AS channel, {_KPI_TOTALS_SELECT_SQL}
+            FROM orders_working
+            WHERE {where_sql}
+            GROUP BY COALESCE("salesChannel", '')
+            ORDER BY total DESC
+        """
+        raw_rows = con.execute(by_channel_sql, params).fetchall()
+    finally:
+        con.close()
+
+    channels: list[str] = []
+    by_channel: dict[str, dict] = {}
+    for channel_raw, *rest in raw_rows:
+        name = channel_raw or "(Chưa gán kênh)"
+        channels.append(name)
+        by_channel[name] = _kpi_row_to_dict(tuple(rest))
+
+    total_keys = EMPTY_SUMMARY["kpis"].keys()
+    total = {key: sum(kpis[key] for kpis in by_channel.values()) for key in total_keys}
+    return {"channels": channels, "byChannel": by_channel, "total": total}
 
 
 def _apply_path_filters(where_sql: str, params: list, path_filters) -> str:

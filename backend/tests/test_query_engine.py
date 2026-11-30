@@ -10,10 +10,12 @@ from openpyxl import Workbook
 
 from app.excel_to_parquet import excel_to_parquet
 from app.query_engine import (
+    EMPTY_SUMMARY,
     run_export_query,
     run_grouped_rows_query,
     run_monthly_analysis_query,
     run_rows_query,
+    run_summary_by_channel_query,
     run_summary_query,
 )
 
@@ -1451,6 +1453,47 @@ def test_grouped_rows_by_sales_channel(channel_tagged_reports):
     assert set(by_group) == {"Shopee", "Lazada", ""}
     assert by_group["Shopee"]["rowCount"] == 1
     assert by_group[""]["rowCount"] == 1  # the untagged Report
+
+
+def test_summary_by_channel_matches_per_channel_summary_query(channel_tagged_reports):
+    paths = channel_tagged_reports
+    all_paths = [paths["shopee"], paths["lazada"], paths["untagged"]]
+    channel_source = {"Shopee": [paths["shopee"]], "Lazada": [paths["lazada"]]}
+    result = run_summary_by_channel_query(all_paths, channel_source=channel_source)
+    assert set(result["channels"]) == {"Shopee", "Lazada", "(Chưa gán kênh)"}
+
+    shopee_only = run_summary_query(all_paths, channel_source=channel_source, sales_channel=["Shopee"])
+    assert result["byChannel"]["Shopee"]["gmv"] == shopee_only["kpis"]["gmv"]
+    assert result["byChannel"]["Shopee"]["doanhSo"] == shopee_only["kpis"]["doanhSo"]
+    assert result["byChannel"]["Shopee"]["nmv"] == shopee_only["kpis"]["nmv"]
+
+
+def test_summary_by_channel_total_reconciles_to_sum_of_channels(channel_tagged_reports):
+    paths = channel_tagged_reports
+    all_paths = [paths["shopee"], paths["lazada"], paths["untagged"]]
+    channel_source = {"Shopee": [paths["shopee"]], "Lazada": [paths["lazada"]]}
+    result = run_summary_by_channel_query(all_paths, channel_source=channel_source)
+    overall = run_summary_query(all_paths, channel_source=channel_source)
+    for key in ("doanhSo", "gmv", "doanhThuThuan", "nmv", "loiNhuanGop", "giaVon", "rowCount"):
+        channel_sum = sum(kpis[key] for kpis in result["byChannel"].values())
+        assert channel_sum == result["total"][key] == overall["kpis"][key]
+
+
+def test_summary_by_channel_uses_overview_scoping_not_detail_raw_sums(parquet_path_with_cancelled_discount):
+    # Same scenario as test_detail_table_discount_stays_unscoped_by_status_
+    # unlike_overview_kpi above — the by-channel P&L table must use the
+    # Tổng quan (status-scoped) discount formula, not _grouped_agg_sql's
+    # raw Detail-table sum, since it's meant to be "Tổng quan broken down
+    # by channel", not another view of the Detail table.
+    result = run_summary_by_channel_query(parquet_path_with_cancelled_discount)
+    assert set(result["channels"]) == {"(Chưa gán kênh)"}
+    assert result["byChannel"]["(Chưa gán kênh)"]["discount"] == 5000  # only C2 (Hoàn thành); C1's 20000 excluded
+    assert result["total"]["discount"] == 5000
+
+
+def test_summary_by_channel_empty_source_returns_empty_result():
+    result = run_summary_by_channel_query([])
+    assert result == {"channels": [], "byChannel": {}, "total": EMPTY_SUMMARY["kpis"]}
 
 
 def test_channel_override_wins_over_report_level_channel_tag():
