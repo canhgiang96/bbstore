@@ -179,7 +179,11 @@ TIKTOK_ROWS = [
     ["T1", "Đơn hàng", -98793, 0, 0, -3247, -1624],
     # T2: has affiliate commission from both sources.
     ["T2", "Đơn hàng", -78660, -17860, -3637, -3247, -1624],
-    # T3: a "Khoản bồi hoàn của nền tảng" adjustment row — must be excluded.
+    # T3: a "Khoản bồi hoàn của nền tảng" row — excluded here specifically
+    # because this fixture has no "ID đơn hàng liên quan" column to
+    # attribute it to a real order through (see
+    # test_tiktok_settlement_column_maps_to_total_paid_amount below for the
+    # case where that column IS present, where it's included instead).
     ["T3", "Khoản bồi hoàn của nền tảng", 50000, 0, 0, 0, 0],
 ]
 
@@ -190,7 +194,7 @@ def make_tiktok_xlsx_bytes():
 
 def test_tiktok_style_file_computes_phi_aff_and_platform_fee():
     parquet_bytes, row_count, mapping = cashflow_excel_to_parquet(make_tiktok_xlsx_bytes())
-    assert row_count == 2  # T3 excluded (not a real order transaction)
+    assert row_count == 2  # T3 excluded — no "ID đơn hàng liên quan" column in this fixture
     assert mapping["orderId"] == "ID đơn hàng/điều chỉnh"
     assert mapping["affiliateCommission"] == "Hoa hồng liên kết"
     assert mapping["affiliateAdsCommission"] == "Hoa hồng liên kết Quảng cáo cửa hàng"
@@ -253,19 +257,23 @@ def test_tiktok_fully_refunded_order_zeroes_affiliate_commission():
     assert t4["platformFee"].sum() == 52994
 
 
-TIKTOK_SETTLEMENT_HEADERS = TIKTOK_HEADERS + ["Tổng số tiền quyết toán"]
+TIKTOK_SETTLEMENT_HEADERS = TIKTOK_HEADERS + ["Tổng số tiền quyết toán", "ID đơn hàng liên quan"]
 
 TIKTOK_SETTLEMENT_ROWS = [
-    ["T1", "Đơn hàng", -98793, 0, 0, -3247, -1624, 240480],
-    ["T2", "Đơn hàng", -78660, -17860, -3637, -3247, -1624, 500000],
-    ["T3", "Khoản bồi hoàn của nền tảng", 50000, 0, 0, 0, 0, 50000],
+    ["T1", "Đơn hàng", -98793, 0, 0, -3247, -1624, 240480, ""],
+    ["T2", "Đơn hàng", -78660, -17860, -3637, -3247, -1624, 500000, ""],
+    # A "Khoản bồi hoàn của nền tảng" row — its own id ("COMP1") is a
+    # compensation-transaction id, not an order id (confirmed with the
+    # user 2026-12-02 against 4 real rows, one worth 984870 exactly
+    # offsetting that order's fully-reversed Tổng doanh thu); the order
+    # this money is actually FOR is "ID đơn hàng liên quan" — here, T1.
+    ["COMP1", "Khoản bồi hoàn của nền tảng", 0, 0, 0, 0, 0, 50000, "T1"],
     # A store-level ad-spend transaction row — not tied to any real order
-    # (confirmed with the user 2026-12-02 against a real TikTok file:
-    # "ID đơn hàng/điều chỉnh" here is a settlement/transaction id, not an
-    # order id, and its settlement amount is a large negative deduction
-    # unrelated to any specific order) — must never contribute to any
-    # order's "Tổng tiền đã thanh toán".
-    ["T5", "GMV thanh toán cho Quảng cáo TikTok", 0, 0, 0, 0, 0, -34444444],
+    # (confirmed against a real file: "ID đơn hàng liên quan" is a
+    # placeholder, "/\t", on every such row) — must never contribute to
+    # any order's "Tổng tiền đã thanh toán", unlike the compensation row
+    # above.
+    ["T5", "GMV thanh toán cho Quảng cáo TikTok", 0, 0, 0, 0, 0, -34444444, "/\t"],
 ]
 
 
@@ -279,14 +287,17 @@ def test_tiktok_settlement_column_maps_to_total_paid_amount():
         make_xlsx_bytes(TIKTOK_SETTLEMENT_HEADERS, TIKTOK_SETTLEMENT_ROWS)
     )
     assert mapping["totalPaidAmount"] == "Tổng số tiền quyết toán"
-    # T3 (platform compensation) and T5 (ad spend) are both excluded by the
-    # existing "Loại giao dịch" == "Đơn hàng" row filter — same as every
-    # other field, not a new exclusion rule added for this column.
-    assert row_count == 2
+    assert mapping["relatedOrderId"] == "ID đơn hàng liên quan"
+    # T5 (ad spend) stays excluded; COMP1 (platform compensation) is
+    # included, attributed to T1 via "ID đơn hàng liên quan" rather than
+    # its own orderId column — confirmed with the user 2026-12-02 that
+    # this type IS real settlement money for a specific order, unlike ad
+    # spend.
+    assert row_count == 3
 
     df = pq.read_table(io.BytesIO(parquet_bytes)).to_pandas()
-    by_order = df.set_index("orderId")
-    assert by_order.loc["T1", "tongTienDaThanhToan"] == 240480
-    assert by_order.loc["T2", "tongTienDaThanhToan"] == 500000
-    assert "T3" not in by_order.index
+    by_order = df.groupby("orderId")["tongTienDaThanhToan"].sum()
+    assert by_order["T1"] == 240480 + 50000  # T1's own row + COMP1's compensation
+    assert by_order["T2"] == 500000
+    assert "COMP1" not in by_order.index
     assert "T5" not in by_order.index

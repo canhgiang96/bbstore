@@ -35,14 +35,16 @@ reconciliation KPIs (see query_engine.py, confirmed with the user
 two column names exists in any given file, so there's no ambiguity about
 which applies.
 
-TikTok's cashflow export also has non-order rows ("GMV thanh toán cho
-Quảng cáo TikTok" — store-level ad spend; "Khoản bồi hoàn của nền tảng" —
-platform compensation keyed to a DIFFERENT order via a separate "ID đơn
-hàng liên quan" column this importer doesn't read) whose "Tổng số tiền
-quyết toán" is real money but isn't attributable to the row's own "ID đơn
-hàng/điều chỉnh" — already excluded from every field by the existing
-"Loại giao dịch" == "Đơn hàng" row filter below, not something new added
-for this column specifically.
+TikTok's cashflow export also has non-"Đơn hàng" rows. "GMV thanh toán cho
+Quảng cáo TikTok" (store-level ad spend) stays excluded — not attributable
+to any order (confirmed its own "ID đơn hàng liên quan" is a placeholder,
+"/\t", on every real row). "Khoản bồi hoàn của nền tảng" (platform
+compensation, e.g. TikTok's lost-package guarantee program) IS real
+settlement money for a specific order, just keyed by a separate "ID đơn
+hàng liên quan" column instead of the row's own "ID đơn hàng/điều chỉnh"
+(a compensation-transaction id, not an order id) — confirmed with the
+user 2026-12-02 (see _CASHFLOW_COMPENSATION_TRANSACTION_TYPE below) and
+included via that column.
 
 For a fully-refunded TikTok order (its rows' "Tổng doanh thu" nets to 0),
 the affiliate-commission columns are treated as 0 in both formulas above —
@@ -86,6 +88,11 @@ CASHFLOW_KEYWORDS = {
     # column, so there's no exact-match-priority ambiguity to resolve here
     # the way vatWithheld/pitWithheld above need it.
     "totalPaidAmount": ["tong tien da thanh toan", "tong so tien quyet toan"],
+    # TikTok-only — a "Khoản bồi hoàn của nền tảng" (platform compensation)
+    # row's own orderId column is a compensation-transaction id, never a
+    # real order id; the real order it's FOR is given here instead. See
+    # _CASHFLOW_COMPENSATION_TRANSACTION_TYPE below.
+    "relatedOrderId": ["id don hang lien quan"],
 }
 
 # On a full return, TikTok's own settlement rows for an order net "Tổng
@@ -100,10 +107,18 @@ CASHFLOW_KEYWORDS = {
 # Phí sàn (Tổng phí) instead, since total fee is unaffected by this rule.
 _REVENUE_EPSILON = 0.5
 
-# TikTok's "income" export marks a handful of rows (platform compensation,
-# not a real order) with a different value here — confirmed with the user
-# to exclude those from Phí sàn/Phí AFF, matching only real order rows.
+# TikTok's "income" export also has non-"Đơn hàng" rows:
+# - "Khoản bồi hoàn của nền tảng" (platform compensation, e.g. TikTok's lost-
+#   package guarantee program) IS real settlement money for a specific
+#   order — confirmed with the user 2026-12-02 against 4 real rows (one,
+#   984870, exactly offsetting that order's fully-reversed Tổng doanh thu)
+#   — so these are included too, keyed by "relatedOrderId" instead of the
+#   row's own orderId column (see cashflow_excel_to_parquet below).
+# - "GMV thanh toán cho Quảng cáo TikTok" (store-level ad spend) stays
+#   excluded — confirmed not attributable to any order (its own
+#   "ID đơn hàng liên quan" is a placeholder, "/\t", on every real row).
 _CASHFLOW_ORDER_TRANSACTION_TYPE = "Đơn hàng"
+_CASHFLOW_COMPENSATION_TRANSACTION_TYPE = "Khoản bồi hoàn của nền tảng"
 
 
 class CashflowMappingError(ValueError):
@@ -189,13 +204,18 @@ def cashflow_excel_to_parquet(file_like, sheet_name=0) -> tuple[bytes, int, dict
     vat_col = mapping.get("vatWithheld")
     pit_col = mapping.get("pitWithheld")
     paid_col = mapping.get("totalPaidAmount")
+    related_order_col = mapping.get("relatedOrderId")
 
     included_rows = []
     order_revenue_totals: dict[str, float] = {}
     for row in raw_rows:
-        if type_col and str(row.get(type_col, "") or "").strip() not in ("", _CASHFLOW_ORDER_TRANSACTION_TYPE):
+        row_type = str(row.get(type_col, "") or "").strip() if type_col else ""
+        if row_type in ("", _CASHFLOW_ORDER_TRANSACTION_TYPE):
+            order_id = str(row.get(order_col, "") or "").strip()
+        elif row_type == _CASHFLOW_COMPENSATION_TRANSACTION_TYPE and related_order_col:
+            order_id = str(row.get(related_order_col, "") or "").strip()
+        else:
             continue
-        order_id = str(row.get(order_col, "") or "").strip()
         if not order_id:
             continue
         included_rows.append((order_id, row))

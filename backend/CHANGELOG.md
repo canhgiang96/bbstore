@@ -756,10 +756,21 @@ hơn:**
   - **Đã sửa**: thêm "tong so tien quyet toan" vào danh sách từ khóa nhận
     diện cột `totalPaidAmount` (`app/cashflow_to_parquet.py`). Loại giao
     dịch "GMV thanh toán cho Quảng cáo TikTok" (chi tiêu quảng cáo cấp
-    shop, không gắn với đơn nào) và "Khoản bồi hoàn của nền tảng" (bồi
-    hoàn gắn với đơn khác qua cột riêng hệ thống chưa đọc) đã bị loại
-    sẵn bởi bộ lọc "Loại giao dịch" == "Đơn hàng" có từ trước — không
-    phải thêm luật loại trừ riêng cho cột này.
+    shop, không gắn với đơn nào — "ID đơn hàng liên quan" của các dòng
+    này luôn là giá trị rác "/\t") vẫn bị loại, như bộ lọc "Loại giao
+    dịch" == "Đơn hàng" có từ trước.
+  - **Sửa tiếp 2026-12-02 (theo phản hồi của user)**: "Khoản bồi hoàn của
+    nền tảng" (TikTok bồi hoàn khi đơn bị mất/hư hỏng...) ban đầu cũng bị
+    loại theo bộ lọc trên, nhưng đây LÀ tiền quyết toán thật cho 1 đơn cụ
+    thể — chỉ là mã đơn hàng ở cột chính ("ID đơn hàng/điều chỉnh") của
+    dòng này là mã giao dịch bồi hoàn, không phải mã đơn; đơn hàng thật
+    sự được bồi hoàn nằm ở cột riêng "ID đơn hàng liên quan". Verify bằng
+    4 dòng thật: 1 dòng bồi hoàn 984.870 cho đơn mà "Tổng doanh thu" đã
+    bị đảo ngược hoàn toàn về 0 (đơn bị hủy/mất hàng) — tiền bồi hoàn này
+    thay thế đúng phần doanh thu đã mất. Đã sửa để dòng "Khoản bồi hoàn
+    của nền tảng" được tính vào Tổng tiền đã thanh toán của đơn ghi ở
+    "ID đơn hàng liên quan" (không phải mã ở cột chính của chính dòng
+    đó).
   - **Cần hành động**: các Report Dòng tiền TikTok đã tải lên trước đây
     cần bấm **"Chuyển đổi lại"** để tính ra "Tổng tiền đã thanh toán"
     (và theo đó "Số tiền đã thu"/"Còn lại") — join này dựa vào cột được
