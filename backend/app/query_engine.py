@@ -306,56 +306,84 @@ def _adjustment_agg_join(con, available: set, adjustment_source) -> tuple[str, l
     return join_sql, [adjustment_source], adjustment_expr
 
 
-def _master_join(master_source, sku_variant_expr: str) -> tuple[str, list, str, str, str, str]:
+def _master_join(con, master_source, sku_variant_expr: str) -> tuple[str, list, str, str, str, str]:
     """Returns (join_sql, join_params, muc_expr, phan_loai_sp_expr,
     phan_loai_kho_expr, gia_von_expr) to LEFT JOIN Master File cost/category
     data into an Orders query — joined against the ALREADY-exploded
     skuVariant (post Combo explosion, if any), matching the confirmed
     "combo children still look up their own Giá vốn" rule.
 
-    Two real Master File conventions exist and both must work: some files
-    have one row per PARENT sku shared across variants ("sku"="A100",
-    matched via its variant's parent part); others — confirmed against a
-    real file 2026-11-30 ("THEO DÕI PHÂN LOẠI HÀNG BB") — have one row per
-    VARIANT, with "sku" already holding the full variant code ("A1045-1",
-    "A1045-2", ...), not just the parent ("A1045" lives in a separate "MÃ"
-    column this importer doesn't even read). Joining only by parent part
-    (the old behaviour) silently matched nothing for that second
-    convention — "A1045" never equals "A1045-1" — so giaVon defaulted to 0
-    for every row, understating Giá vốn/overstating Lợi nhuận gộp
-    dashboard-wide, not just for Shopee — discovered while checking
-    Shopee's Giá vốn specifically, but the join itself is channel-agnostic,
-    so this fixes every channel that uploads a Master File shaped this way.
+    Three real Master File conventions exist and all three must work:
+    - One row per PARENT sku shared across variants ("sku"="A100", matched
+      via its variant's parent part) — mf_parent below.
+    - One row per VARIANT with no separate parent column at all — confirmed
+      against a real file 2026-11-30 ("THEO DÕI PHÂN LOẠI HÀNG BB") — where
+      "sku" itself already holds the full variant code ("A1045-1",
+      "A1045-2", ...), not just the parent ("A1045" lives in a separate
+      "MÃ" column this importer doesn't even read). Joining only by parent
+      part (the old behaviour) silently matched nothing for this
+      convention — "A1045" never equals "A1045-1" — so giaVon defaulted to
+      0 for every row. mf_sku_as_variant below.
+    - One row per variant with BOTH a parent column ("SKU") and a separate
+      variant column ("SKU phân loại") present — confirmed against a real
+      file 2026-12-02 ("Mẫu Master File"): the SAME parent can have a
+      DIFFERENT Giá vốn for specific variants (e.g. parent "TK01": 140000
+      for most of its 28 variants, but 155000 for 3 of them) — parent-level
+      matching alone (mf_parent, which only sees the "SKU" column and
+      never reads "SKU phân loại" at all) averages this away via an
+      arbitrary ANY_VALUE pick across all 28 rows, giving the WRONG cost
+      to whichever variants don't happen to match that pick. mf_variant
+      below (keyed by the master's own "skuVariant" column when present —
+      see master_to_parquet.py) fixes this by matching at the real variant
+      granularity the file actually provides.
 
-    mf_variant (exact skuVariant match) is tried first; mf_parent (parent-
-    part match, the original behaviour) is the fallback when no exact
-    variant row exists — so a Master File using either convention (or a
-    mix) resolves correctly. ANY_VALUE in each subquery's GROUP BY picks
-    one consistently when more than one row shares the same key, rather
-    than fanning out rows, unlike the Combo join. When master_source is
-    empty, the 4 expressions are literal defaults ('' / 0) that don't
-    reference either alias — same unconditionally-safe pattern as
-    _combo_join/_cashflow_agg_join, since neither alias exists in the
-    query in that case.
+    mf_variant (master's own skuVariant column, when present) is tried
+    first, then mf_sku_as_variant (an exact match against "sku" itself,
+    for the single-column-is-really-a-variant convention), then mf_parent
+    (parent-part match) as the final fallback — so a Master File using any
+    of the three conventions (or a mix) resolves at the most precise level
+    it actually offers. ANY_VALUE in each subquery's GROUP BY picks one
+    consistently when more than one row shares the same key, rather than
+    fanning out rows, unlike the Combo join. When master_source is empty,
+    the 4 expressions are literal defaults ('' / 0) that don't reference
+    any alias — same unconditionally-safe pattern as _combo_join/
+    _cashflow_agg_join, since no alias exists in the query in that case.
     """
     if not master_source:
         return "", [], "''", "''", "''", "0"
-    agg_select = (
-        'SELECT "sku" AS mf_sku, ANY_VALUE("muc") AS mf_muc, '
-        'ANY_VALUE("phanLoaiSp") AS mf_phan_loai_sp, ANY_VALUE("phanLoaiKho") AS mf_phan_loai_kho, '
-        'ANY_VALUE("giaVon") AS mf_gia_von '
-        'FROM read_parquet(?, union_by_name=true) GROUP BY "sku"'
+    master_available = _available_columns(con, master_source)
+    has_sku_variant = "skuVariant" in master_available
+
+    def agg_select(key_col: str) -> str:
+        return (
+            f'SELECT "{key_col}" AS mf_key, ANY_VALUE("muc") AS mf_muc, '
+            'ANY_VALUE("phanLoaiSp") AS mf_phan_loai_sp, ANY_VALUE("phanLoaiKho") AS mf_phan_loai_kho, '
+            'ANY_VALUE("giaVon") AS mf_gia_von '
+            f'FROM read_parquet(?, union_by_name=true) GROUP BY "{key_col}"'
+        )
+
+    join_parts = []
+    params = []
+    if has_sku_variant:
+        join_parts.append(f'LEFT JOIN ({agg_select("skuVariant")}) mf_variant ON {sku_variant_expr} = mf_variant.mf_key')
+        params.append(master_source)
+    join_parts.append(f'LEFT JOIN ({agg_select("sku")}) mf_sku_as_variant ON {sku_variant_expr} = mf_sku_as_variant.mf_key')
+    params.append(master_source)
+    join_parts.append(
+        f"LEFT JOIN ({agg_select('sku')}) mf_parent ON split_part({sku_variant_expr}, '-', 1) = mf_parent.mf_key"
     )
-    join_sql = (
-        f'LEFT JOIN ({agg_select}) mf_variant ON {sku_variant_expr} = mf_variant.mf_sku '
-        f"LEFT JOIN ({agg_select}) mf_parent ON split_part({sku_variant_expr}, '-', 1) = mf_parent.mf_sku"
-    )
+    params.append(master_source)
+    join_sql = " ".join(join_parts)
+
+    variant_ref = "mf_variant" if has_sku_variant else None
+
+    def coalesce(field: str) -> str:
+        refs = [f"{r}.{field}" for r in (variant_ref, "mf_sku_as_variant", "mf_parent") if r]
+        return f"COALESCE({', '.join(refs)}, {'0' if field == 'mf_gia_von' else chr(39) + chr(39)})"
+
     return (
-        join_sql, [master_source, master_source],
-        "COALESCE(mf_variant.mf_muc, mf_parent.mf_muc, '')",
-        "COALESCE(mf_variant.mf_phan_loai_sp, mf_parent.mf_phan_loai_sp, '')",
-        "COALESCE(mf_variant.mf_phan_loai_kho, mf_parent.mf_phan_loai_kho, '')",
-        "COALESCE(mf_variant.mf_gia_von, mf_parent.mf_gia_von, 0)",
+        join_sql, params,
+        coalesce("mf_muc"), coalesce("mf_phan_loai_sp"), coalesce("mf_phan_loai_kho"), coalesce("mf_gia_von"),
     )
 
 
@@ -507,7 +535,7 @@ def _build_orders_working(
         con, available, adjustment_source
     )
     master_join_sql, master_params, muc_expr, phan_loai_sp_expr, phan_loai_kho_expr, gia_von_expr = _master_join(
-        master_source, sku_variant_expr
+        con, master_source, sku_variant_expr
     )
     aff_channel_join_sql, aff_channel_params, aff_matched_expr, is_inhouse_expr = _aff_channel_join(
         aff_source, inhouse_handles or [], sku_id_col, creator_handle_col

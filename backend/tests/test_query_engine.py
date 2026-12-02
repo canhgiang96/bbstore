@@ -1061,6 +1061,31 @@ def test_rows_master_file_exact_variant_match_wins_over_parent_match(parquet_pat
         os.remove(master_path)
 
 
+def test_rows_master_file_sku_variant_column_overrides_shared_parent_cost(parquet_path_with_discounts):
+    # Real finding 2026-12-02 ("Mẫu Master File"): a Master File can have
+    # BOTH a parent "sku" column AND a separate "skuVariant" column, with
+    # the SAME parent giving a DIFFERENT Giá vốn to specific variants (a
+    # real parent, "TK01", had 140000 for most of its 28 variants but
+    # 155000 for 3 of them) — parent-only matching can't represent this at
+    # all, since it only ever sees one Giá vốn per parent. The master's
+    # own "skuVariant" column (highest-priority tier) must be used instead
+    # of the shared parent-level value whenever it's present.
+    master_path = _write_master_parquet([
+        {"sku": "A100", "skuVariant": "A100-1", "muc": "Áo", "phanLoaiSp": "Áo thun", "phanLoaiKho": "Kho HN", "giaVon": 15000.0},
+        {"sku": "A100", "skuVariant": "A100-2", "muc": "Áo", "phanLoaiSp": "Áo thun", "phanLoaiKho": "Kho HN", "giaVon": 99999.0},
+        {"sku": "B200", "skuVariant": "B200-1", "muc": "Quần", "phanLoaiSp": "Quần short", "phanLoaiKho": "Kho HCM", "giaVon": 20000.0},
+    ])
+    try:
+        result = run_rows_query(parquet_path_with_discounts, page_size=10, master_source=[master_path])
+        by_sku = {r["skuVariant"]: r for r in result["rows"]}
+        # A100-1's OWN row (15000), not A100-2's (99999) or an ANY_VALUE-
+        # arbitrary pick between them at the shared parent "A100" level.
+        assert by_sku["A100-1"]["giaVon"] == 2 * 15000  # soLuongThuc x giá vốn
+        assert by_sku["B200-1"]["giaVon"] == 1 * 20000
+    finally:
+        os.remove(master_path)
+
+
 def test_rows_combo_children_get_combo_label_but_real_gia_von(
     parquet_path_with_discounts, combo_parquet_path,
 ):

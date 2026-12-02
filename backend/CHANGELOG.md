@@ -778,12 +778,44 @@ hơn:**
     File (join hoàn toàn ở query time).
   - File chính: `app/cashflow_to_parquet.py`.
 
+## 35. [NGHIÊM TRỌNG] Master File không upload được khi header không ở dòng 1; Giá vốn sai khi 1 mã cha có nhiều mức giá theo biến thể
+
+- **Phát hiện 2026-12-02** khi kiểm tra random Giá vốn của vài đơn Shopee
+  bằng dữ liệu thật — 2 lỗi riêng biệt:
+  1. File Master File thật ("THEO DÕI PHÂN LOẠI HÀNG BB", sheet
+     "Masterfile") có 3 dòng trống trước dòng tiêu đề thật (dòng tiêu đề ở
+     dòng 4) — `master_to_parquet.py` trước giờ luôn đọc dòng 1 làm tiêu
+     đề, nên file này **chưa bao giờ upload được**, báo lỗi "Không tìm
+     thấy cột SKU trong file." **Đã sửa**: thêm cơ chế dò dòng tiêu đề
+     thật (giống `cashflow_to_parquet.py` đã làm cho file Dòng tiền
+     Shopee ở mục 24).
+  2. File Master File thật khác ("Mẫu Master File.xlsx") có CẢ 2 cột
+     "SKU" (mã cha) và "SKU phân loại" (mã biến thể) — và cùng 1 mã cha có
+     thể có Giá vốn KHÁC NHAU giữa các biến thể (mã cha thật "TK01": 25/28
+     biến thể giá 140.000, nhưng 3 biến thể giá 155.000). Trước giờ
+     `master_to_parquet.py` chỉ đọc cột "SKU" (mã cha), nên join theo mã
+     cha gộp tất cả biến thể lại và chọn Giá vốn một cách tùy ý (không
+     đảm bảo đúng cho biến thể nào) — ví dụ SKU phân loại "TK01-25" có
+     thể bị tính nhầm thành 140.000 thay vì 155.000 đúng của nó.
+  - **Đã sửa**: `master_to_parquet.py` đọc thêm cột "SKU phân loại" (nếu
+    có) thành field riêng `skuVariant`; `_master_join` (`query_engine.py`)
+    giờ ưu tiên join theo đúng cột này trước tiên, sau đó mới rơi xuống 2
+    cách cũ (so khớp "SKU" như biến thể, rồi so khớp theo mã cha) — xử lý
+    đúng cả 3 kiểu Master File thật đã gặp.
+  - Verify bằng dữ liệu thật: SKU phân loại "TK01-25" → đúng 155.000 (SKU
+    phân loại "TK01-2" cùng mã cha vẫn đúng 140.000) sau khi sửa.
+  - File chính: `app/master_to_parquet.py`, `app/query_engine.py`.
+
 ## Việc còn để ngỏ (chưa làm, chờ thông tin)
 
 - **Đa kênh khác (Lazada,...)**: áp dụng cách làm tương tự mục 10/11 khi có
   mẫu file thật.
 - **Voucher cho TikTok**: hiện luôn = 0, chưa rõ TikTok có cột nào tương
   đương "Mã giảm giá của Shop" (Shopee) không — xem mục 31.
+- **Kiểm tra Giá vốn TikTok**: không tìm được file Đơn hàng TikTok đầy đủ
+  cột (SKU/giá/số lượng) trong Downloads để spot-check — các file "Tất cả
+  đơn hàng-*.xlsx" gần đây chỉ có cột "Order ID" (export thiếu cột). Cần
+  file export đầy đủ để kiểm tra riêng phần TikTok.
 
 ## Cache-busting frontend
 
