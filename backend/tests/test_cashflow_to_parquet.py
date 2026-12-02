@@ -251,3 +251,42 @@ def test_tiktok_fully_refunded_order_zeroes_affiliate_commission():
     # would give if its Hoa hồng liên kết columns had simply been 0.
     assert t4["phiAff"].sum() == 0
     assert t4["platformFee"].sum() == 52994
+
+
+TIKTOK_SETTLEMENT_HEADERS = TIKTOK_HEADERS + ["Tổng số tiền quyết toán"]
+
+TIKTOK_SETTLEMENT_ROWS = [
+    ["T1", "Đơn hàng", -98793, 0, 0, -3247, -1624, 240480],
+    ["T2", "Đơn hàng", -78660, -17860, -3637, -3247, -1624, 500000],
+    ["T3", "Khoản bồi hoàn của nền tảng", 50000, 0, 0, 0, 0, 50000],
+    # A store-level ad-spend transaction row — not tied to any real order
+    # (confirmed with the user 2026-12-02 against a real TikTok file:
+    # "ID đơn hàng/điều chỉnh" here is a settlement/transaction id, not an
+    # order id, and its settlement amount is a large negative deduction
+    # unrelated to any specific order) — must never contribute to any
+    # order's "Tổng tiền đã thanh toán".
+    ["T5", "GMV thanh toán cho Quảng cáo TikTok", 0, 0, 0, 0, 0, -34444444],
+]
+
+
+def test_tiktok_settlement_column_maps_to_total_paid_amount():
+    # Confirmed with the user 2026-12-02: TikTok's cashflow export has no
+    # "Tổng tiền đã thanh toán" column (Shopee-only), but does have "Tổng
+    # số tiền quyết toán" — the real per-order settlement amount, verified
+    # against a real order to equal NMV - Thuế exactly like Shopee's
+    # column does. Both map to the same "totalPaidAmount" field.
+    parquet_bytes, row_count, mapping = cashflow_excel_to_parquet(
+        make_xlsx_bytes(TIKTOK_SETTLEMENT_HEADERS, TIKTOK_SETTLEMENT_ROWS)
+    )
+    assert mapping["totalPaidAmount"] == "Tổng số tiền quyết toán"
+    # T3 (platform compensation) and T5 (ad spend) are both excluded by the
+    # existing "Loại giao dịch" == "Đơn hàng" row filter — same as every
+    # other field, not a new exclusion rule added for this column.
+    assert row_count == 2
+
+    df = pq.read_table(io.BytesIO(parquet_bytes)).to_pandas()
+    by_order = df.set_index("orderId")
+    assert by_order.loc["T1", "tongTienDaThanhToan"] == 240480
+    assert by_order.loc["T2", "tongTienDaThanhToan"] == 500000
+    assert "T3" not in by_order.index
+    assert "T5" not in by_order.index

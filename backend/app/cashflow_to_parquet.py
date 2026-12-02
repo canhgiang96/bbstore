@@ -23,12 +23,26 @@ computed whenever the file has those columns, regardless of channel —
 Shopee's plain-named columns and TikTok's "... do TikTok Shop khấu trừ"
 columns both resolve to the same vatWithheld/pitWithheld mapping keys.
 
-Also passes through Shopee's "Tổng tiền đã thanh toán" as-is (already
-positive in the source file, unlike phiAff/thue) — the actual settlement
-amount Shopee paid the seller for that order, used alongside "Thuế" and
-the Điều chỉnh doanh thu file's "Số tiền điều chỉnh" for the "Số tiền đã
-thu"/"Còn lại" reconciliation KPIs (see query_engine.py, confirmed with
-the user 2026-09-09).
+Also passes through the real per-order settlement amount as-is (already
+positive in the source file, unlike phiAff/thue) — Shopee's "Tổng tiền đã
+thanh toán", or TikTok's "Tổng số tiền quyết toán" (confirmed with the
+user 2026-12-02 against a real TikTok file, order 587439164523710462:
+NMV - Thuế = 245808 - 5328 = 240480, exactly equal to that order's "Tổng
+số tiền quyết toán") — used alongside "Thuế" and the Điều chỉnh doanh thu
+file's "Số tiền điều chỉnh" for the "Số tiền đã thu"/"Còn lại"
+reconciliation KPIs (see query_engine.py, confirmed with the user
+2026-09-09). Both map to the same "totalPaidAmount" key; only one of the
+two column names exists in any given file, so there's no ambiguity about
+which applies.
+
+TikTok's cashflow export also has non-order rows ("GMV thanh toán cho
+Quảng cáo TikTok" — store-level ad spend; "Khoản bồi hoàn của nền tảng" —
+platform compensation keyed to a DIFFERENT order via a separate "ID đơn
+hàng liên quan" column this importer doesn't read) whose "Tổng số tiền
+quyết toán" is real money but isn't attributable to the row's own "ID đơn
+hàng/điều chỉnh" — already excluded from every field by the existing
+"Loại giao dịch" == "Đơn hàng" row filter below, not something new added
+for this column specifically.
 
 For a fully-refunded TikTok order (its rows' "Tổng doanh thu" nets to 0),
 the affiliate-commission columns are treated as 0 in both formulas above —
@@ -67,7 +81,11 @@ CASHFLOW_KEYWORDS = {
     "vatWithheld": ["thue gtgt do tiktok shop khau tru", "thue gtgt"],
     "pitWithheld": ["thue tncn do tiktok shop khau tru", "thue tncn"],
     "totalRevenue": ["tong doanh thu"],
-    "totalPaidAmount": ["tong tien da thanh toan"],
+    # Shopee's "Tổng tiền đã thanh toán" and TikTok's "Tổng số tiền quyết
+    # toán" both map to the same field — neither file has the other's
+    # column, so there's no exact-match-priority ambiguity to resolve here
+    # the way vatWithheld/pitWithheld above need it.
+    "totalPaidAmount": ["tong tien da thanh toan", "tong so tien quyet toan"],
 }
 
 # On a full return, TikTok's own settlement rows for an order net "Tổng
@@ -136,9 +154,13 @@ def cashflow_excel_to_parquet(file_like, sheet_name=0) -> tuple[bytes, int, dict
     only nonzero when the TikTok-style component columns were detected
     instead of Shopee's single combined column. "thue" is 0 whenever the
     file has neither a vatWithheld nor pitWithheld column.
-    "tongTienDaThanhToan" is 0 whenever the file has no "Tổng tiền đã
-    thanh toán" column (TikTok's export doesn't). One row per source row —
-    the user confirmed each Mã đơn hàng appears exactly once per file.
+    "tongTienDaThanhToan" is 0 whenever the file has neither a "Tổng tiền
+    đã thanh toán" nor a "Tổng số tiền quyết toán" column. One row per
+    source row — the same Mã đơn hàng can legitimately repeat (a real
+    TikTok export settles a partial return on a separate later row for the
+    same order; _cashflow_agg_join's GROUP BY "orderId" sums these back
+    together before the Orders join, so this is already handled, not a
+    gap).
     """
     raw_rows, headers = read_excel_rows(file_like, sheet_name=sheet_name)
     mapping = detect_cashflow_mapping(headers)

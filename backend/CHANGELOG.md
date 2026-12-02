@@ -741,6 +741,32 @@ hơn:**
     (`PnlByChannelOut`), `app/routers/dashboard.py`, `frontend/index.html`,
     `frontend/js/app.js`, `frontend/css/style.css`.
 
+## 34. "Tổng tiền đã thanh toán" cho TikTok (dùng cột "Tổng số tiền quyết toán")
+
+- **Phát hiện 2026-12-02** khi kiểm tra file Dòng tiền TikTok thật
+  (`DT TIKTOK 1-30.11.xlsx`): trước giờ "Tổng tiền đã thanh toán" (và do
+  đó "Số tiền đã thu"/"Còn lại") luôn = 0 cho TikTok vì file TikTok không
+  có cột tên đúng "Tổng tiền đã thanh toán" (cột của Shopee). Nhưng
+  TikTok có cột tương đương — "Tổng số tiền quyết toán" — là số tiền
+  quyết toán thật cho từng đơn.
+  - Verify bằng 1 đơn thật (587439164523710462): NMV − Thuế = 245.808 −
+    5.328 = **240.480**, đúng khớp "Tổng số tiền quyết toán" của đơn đó
+    trong file — đúng như quan hệ Tổng tiền đã thanh toán = NMV − Thuế đã
+    xác nhận với Shopee ở mục 26.
+  - **Đã sửa**: thêm "tong so tien quyet toan" vào danh sách từ khóa nhận
+    diện cột `totalPaidAmount` (`app/cashflow_to_parquet.py`). Loại giao
+    dịch "GMV thanh toán cho Quảng cáo TikTok" (chi tiêu quảng cáo cấp
+    shop, không gắn với đơn nào) và "Khoản bồi hoàn của nền tảng" (bồi
+    hoàn gắn với đơn khác qua cột riêng hệ thống chưa đọc) đã bị loại
+    sẵn bởi bộ lọc "Loại giao dịch" == "Đơn hàng" có từ trước — không
+    phải thêm luật loại trừ riêng cho cột này.
+  - **Cần hành động**: các Report Dòng tiền TikTok đã tải lên trước đây
+    cần bấm **"Chuyển đổi lại"** để tính ra "Tổng tiền đã thanh toán"
+    (và theo đó "Số tiền đã thu"/"Còn lại") — join này dựa vào cột được
+    lưu sẵn trong Parquet của Report Dòng tiền, khác với Giá vốn/Master
+    File (join hoàn toàn ở query time).
+  - File chính: `app/cashflow_to_parquet.py`.
+
 ## Việc còn để ngỏ (chưa làm, chờ thông tin)
 
 - **Đa kênh khác (Lazada,...)**: áp dụng cách làm tương tự mục 10/11 khi có
