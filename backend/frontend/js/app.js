@@ -697,6 +697,7 @@
     salesChannels: [], // raw {id,name,...} list from /api/sales-channels — see refreshSalesChannelsCache
     lastFacets: null, // cached so "Xóa lọc" can redraw the checkbox lists without waiting on a fetch
     lastKpis: null, // cached so exportOverviewExcel() can reuse exactly what's on screen, no extra fetch
+    lastPnlByChannel: null, // cached so exportPnlByChannelExcel() can reuse exactly what's on screen, no extra fetch
     filtersWired: false,
     summarySeq: 0,
     detailSeq: 0,
@@ -1184,6 +1185,7 @@
     };
     el("btnExportExcel").onclick = () => exportExcel();
     el("btnExportOverviewExcel").onclick = () => exportOverviewExcel();
+  el("btnExportPnlByChannelExcel").onclick = () => exportPnlByChannelExcel();
     wireSubtabs();
     wireTimeFilter();
     ensureVisibleCols();
@@ -1343,6 +1345,7 @@
   // plus a "Tổng cộng" column, reusing each card's own `label`/`value`
   // accessor instead of a second, separately-maintained metric list.
   function renderPnlByChannel(result) {
+    dash.lastPnlByChannel = result; // cached so exportPnlByChannelExcel() can reuse it, no extra fetch
     const head = el("pnlByChannelHead");
     const body = el("pnlByChannelBody");
     head.innerHTML = "";
@@ -1377,6 +1380,39 @@
       tr.appendChild(tdTotal);
       body.appendChild(tr);
     });
+  }
+
+  // Mirrors exportOverviewExcel(): the P&L-by-channel table is already in
+  // the browser (dash.lastPnlByChannel, see renderPnlByChannel), so this
+  // is built client-side with SheetJS, no backend round-trip needed.
+  async function exportPnlByChannelExcel() {
+    const btn = el("btnExportPnlByChannelExcel");
+    const originalText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Đang xuất...";
+    try {
+      const result = dash.lastPnlByChannel;
+      if (!result) { alert("Chưa có dữ liệu để xuất, vui lòng thử lại sau khi Dashboard tải xong."); return; }
+
+      const channels = result.channels || [];
+      const header = ["Chỉ số", ...channels, "Tổng cộng"];
+      const rows = KPI_CARDS.map(card => [
+        card.label,
+        ...channels.map(ch => card.value(result.byChannel[ch] || {})),
+        card.value(result.total || {}),
+      ]);
+
+      const ws = XLSX.utils.aoa_to_sheet([header, ...rows]);
+      ws["!cols"] = [{ wch: 26 }, ...channels.map(() => ({ wch: 16 })), { wch: 16 }];
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, "P&L theo kênh");
+      XLSX.writeFile(wb, `pnl-theo-kenh-${new Date().toISOString().slice(0, 10)}.xlsx`);
+    } catch (err) {
+      alert("Lỗi xuất Excel: " + err.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = originalText;
+    }
   }
 
   /* ---- Detail table ---- */

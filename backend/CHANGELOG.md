@@ -806,6 +806,19 @@ hơn:**
     phân loại "TK01-2" cùng mã cha vẫn đúng 140.000) sau khi sửa.
   - File chính: `app/master_to_parquet.py`, `app/query_engine.py`.
 
+## 36. Nút "Xuất Excel" cho bảng "P&L theo kênh bán hàng"
+
+- Thêm nút `⬇ Xuất Excel` vào header của bảng P&L theo kênh (tab Tổng
+  quan, cạnh tiêu đề "P&L theo kênh bán hàng"), xuất ra file .xlsx với
+  mỗi dòng là 1 chỉ số (giống thứ tự các thẻ KPI) và mỗi cột là 1 kênh
+  bán hàng + cột "Tổng cộng".
+- Làm hoàn toàn ở client (giống `exportOverviewExcel` của các thẻ KPI
+  Tổng quan) bằng thư viện SheetJS đã có sẵn trong `index.html` — tái sử
+  dụng dữ liệu `dash.lastPnlByChannel` đã có trên màn hình (cache lại
+  trong `renderPnlByChannel`), không gọi lại API.
+- File chính: `frontend/index.html`, `frontend/js/app.js`
+  (`exportPnlByChannelExcel`).
+
 ## Việc còn để ngỏ (chưa làm, chờ thông tin)
 
 - **Đa kênh khác (Lazada,...)**: áp dụng cách làm tương tự mục 10/11 khi có
@@ -821,7 +834,7 @@ hơn:**
 
 Mỗi lần sửa `frontend/js/app.js` hoặc `frontend/index.html`, nhớ tăng số
 `?v=N` ở 2 dòng `<script src="js/...">` cuối `index.html` — nếu không trình
-duyệt có thể dùng bản JS cũ trong cache. Phiên bản hiện tại: **v=46**.
+duyệt có thể dùng bản JS cũ trong cache. Phiên bản hiện tại: **v=47**.
 
 ## 9. Tối ưu hóa code (reuse/simplification/efficiency)
 
