@@ -870,6 +870,30 @@ hơn:**
   cần sửa ở lần kiểm tra sau. Không đổi hành vi, 233 test vẫn pass.
   - File chính: `app/cashflow_to_parquet.py`.
 
+## 39. [Vận hành, không phải code bug] Phí sàn TikTok tháng 12 bị tính cao bất thường do upload chồng report Dòng tiền
+
+- **Phát hiện 2026-12-21**, cùng đợt yêu cầu kiểm tra Phí sàn ở mục 38:
+  user báo tỷ lệ Phí sàn/Doanh thu thuần của TikTok tháng 12 (~44%) cao
+  bất thường so với tháng 11 (~30%).
+- **Nguyên nhân (xác nhận bằng cách chạy lại đúng hàm production trên file
+  thật)**: KHÔNG phải lỗi công thức. TikTok luôn xuất file Dòng tiền kiểu
+  "lũy kế từ đầu tháng đến ngày tải" (vd file tải ngày 14/12 phủ 01-13/12,
+  file tải ngày 21/12 phủ 01-20/12 — 2 file CHỒNG NGÀY nhau). Hệ thống
+  cộng dồn Phí sàn theo Mã đơn hàng trên MỌI report Dòng tiền đã upload
+  (không phân biệt report nào), nên nếu cả 2 bản chồng ngày cùng tồn tại,
+  tiền phí của các đơn ngày 01-13/12 bị cộng trùng 2 lần.
+  - Mô phỏng lại bằng dữ liệu thật: 1 file Dòng tiền duy nhất (01-20/12)
+    → tỷ lệ 25,76% (bình thường). Có thêm file chồng ngày (01-13/12) →
+    tỷ lệ nhảy lên 43,82% — khớp với con số user báo (~44%).
+  - User xác nhận có report Dòng tiền TikTok tháng 12 chồng ngày trên hệ
+    thống thật và đã tự xóa report thừa — không cần sửa code.
+- **Rủi ro lặp lại các tháng sau**: tháng nào đang chạy dở (chưa chốt) mà
+  tải lại file Dòng tiền TikTok nhiều lần trong tháng đều sẽ gặp lại tình
+  huống chồng ngày này nếu không xóa bản cũ trước khi upload bản mới hơn
+  cùng tháng. Đã hỏi user có muốn thêm cảnh báo/chặn upload khi phát hiện
+  Mã đơn hàng trùng với report Dòng tiền cùng kênh đã có sẵn — **user từ
+  chối, muốn tự nhớ xóa thủ công**. Không có code nào thay đổi ở mục này.
+
 ## Việc còn để ngỏ (chưa làm, chờ thông tin)
 
 - **Đa kênh khác (Lazada,...)**: áp dụng cách làm tương tự mục 10/11 khi có
