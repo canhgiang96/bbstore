@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 
 from app import db
@@ -49,3 +51,37 @@ async def test_all_ready_adjustments_parquet_paths_swallows_errors(monkeypatch):
 
     result = await dashboard_mod._all_ready_adjustments_parquet_paths()
     assert result == []
+
+
+@pytest.mark.asyncio
+async def test_all_ready_reports_coalesces_concurrent_calls(monkeypatch):
+    # Regression test for the 2026-12-21 "lọc dữ liệu mất rất nhiều thời
+    # gian" fix: every filter change fires 2-3 Dashboard endpoints at once
+    # (Promise.all in frontend/js/app.js's applyFiltersAndRender), each
+    # independently calling _all_ready_reports() — before @_coalesced, that
+    # meant one redundant Supabase round trip per endpoint for identical
+    # data. Simulates that burst with 3 concurrent calls and asserts
+    # db.pg_select only actually ran once.
+    call_count = 0
+
+    async def fake_pg_select(table, params=None):
+        nonlocal call_count
+        call_count += 1
+        return [{"id": "r1", "parquet_key": "orders/r1.parquet", "sales_channel_id": None}]
+
+    monkeypatch.setattr(db, "pg_select", fake_pg_select)
+
+    results = await asyncio.gather(
+        dashboard_mod._all_ready_reports(),
+        dashboard_mod._all_ready_reports(),
+        dashboard_mod._all_ready_reports(),
+    )
+
+    assert call_count == 1
+    assert results[0] == results[1] == results[2]
+
+    # A later, non-concurrent call must NOT reuse the stale in-flight
+    # result forever — it should re-fetch (no staleness window once the
+    # burst has settled, unlike a TTL cache).
+    await dashboard_mod._all_ready_reports()
+    assert call_count == 2

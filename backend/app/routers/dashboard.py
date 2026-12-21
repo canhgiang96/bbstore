@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import io
 from typing import Optional
 
@@ -62,6 +63,44 @@ router = APIRouter(prefix="/api/reports", tags=["dashboard"])
 # isn't scoped to a single report_id.
 dashboard_router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
 
+# Every filter change on the Dashboard fires 2-3 of the endpoints below at
+# once (frontend/js/app.js's applyFiltersAndRender: summary + summary/by-
+# channel + rows-or-rows/grouped, via Promise.all) — and each endpoint
+# independently calls _all_ready_reports()/_all_dashboard_sources(), which
+# is 8 separate Supabase PostgREST round trips (reports, cashflow_reports,
+# combo_reports, master_reports, aff_channel_reports, sales_channels,
+# inhouse_creator_handles, adjustments_reports). That meant a single filter
+# click could fire 16-24 near-simultaneous Supabase requests for metadata
+# that is identical across all of them and barely ever changes between one
+# filter click and the next — confirmed 2026-12-21 as the main cause behind
+# "lọc dữ liệu mất rất nhiều thời gian". _coalesced wraps each no-arg fetch
+# function below so concurrent callers share one in-flight request instead
+# of each starting their own — same single-flight idea as
+# get_local_parquet_async's per-report_id download lock, just keyed by
+# function identity since these take no arguments. Unlike a TTL cache, this
+# never serves stale data: once the in-flight request finishes, the next
+# (non-concurrent) call always re-fetches.
+_inflight: dict[int, asyncio.Future] = {}
+
+
+def _coalesced(fn):
+    key = id(fn)
+
+    @functools.wraps(fn)
+    async def wrapper():
+        existing = _inflight.get(key)
+        if existing is not None:
+            return await existing
+        fut = asyncio.ensure_future(fn())
+        _inflight[key] = fut
+        try:
+            return await fut
+        finally:
+            if _inflight.get(key) is fut:
+                del _inflight[key]
+
+    return wrapper
+
 
 async def _get_ready_report(report_id: str) -> dict:
     row = await db.pg_select_one("reports", {"id": f"eq.{report_id}"})
@@ -83,6 +122,7 @@ async def _download_all(reports: list) -> list:
     return list(await asyncio.gather(*(get_local_parquet_async(r["id"], r["parquet_key"]) for r in reports)))
 
 
+@_coalesced
 async def _all_ready_reports() -> list:
     return await db.pg_select(
         "reports", {"status": "eq.ready", "select": "id,parquet_key,sales_channel_id"}
@@ -95,6 +135,7 @@ async def _all_ready_parquet_paths(reports: list | None = None) -> list:
     return await _download_all([r for r in reports if r.get("parquet_key")])
 
 
+@_coalesced
 async def _all_ready_cashflow_parquet_paths() -> list:
     """Every ready Cashflow (Dòng tiền) Report's Parquet — joined into the
     Orders query at query time for Phí AFF (see query_engine._cashflow_join),
@@ -113,6 +154,7 @@ async def _all_ready_cashflow_parquet_paths() -> list:
     return await _download_all([r for r in reports if r.get("parquet_key")])
 
 
+@_coalesced
 async def _all_ready_combo_parquet_paths() -> list:
     """Every ready Combo Report's Parquet — used to explode matching Orders
     rows into their sub-SKU components at query time (see
@@ -129,6 +171,7 @@ async def _all_ready_combo_parquet_paths() -> list:
     return await _download_all([r for r in reports if r.get("parquet_key")])
 
 
+@_coalesced
 async def _all_ready_master_parquet_paths() -> list:
     """Every ready Master File Report's Parquet — used to look up cost/
     category data for Orders rows by parent SKU at query time (see
@@ -142,6 +185,7 @@ async def _all_ready_master_parquet_paths() -> list:
     return await _download_all([r for r in reports if r.get("parquet_key")])
 
 
+@_coalesced
 async def _all_ready_adjustments_parquet_paths() -> list:
     """Every ready Điều chỉnh doanh thu Report's Parquet — joined into the
     Orders query at query time for "Số tiền đã thu"/"Còn lại" (see
@@ -155,6 +199,7 @@ async def _all_ready_adjustments_parquet_paths() -> list:
     return await _download_all([r for r in reports if r.get("parquet_key")])
 
 
+@_coalesced
 async def _fetch_sales_channels() -> list:
     try:
         return await db.pg_select("sales_channels", {"select": "id,name"})
@@ -162,6 +207,7 @@ async def _fetch_sales_channels() -> list:
         return []
 
 
+@_coalesced
 async def _all_ready_aff_channel_parquet_paths() -> list:
     """Every ready Kênh AFF Report's Parquet — (orderId, skuId) pairs joined
     into the Orders query at query time to classify "Kênh nhỏ" = AFF (see
@@ -177,6 +223,7 @@ async def _all_ready_aff_channel_parquet_paths() -> list:
     return await _download_all([r for r in reports if r.get("parquet_key")])
 
 
+@_coalesced
 async def _fetch_inhouse_handles() -> list[str]:
     """The admin-managed "ID Inhouse" list (Danh mục tab) — Creator Handles
     that count as the shop's own main channel rather than an outside

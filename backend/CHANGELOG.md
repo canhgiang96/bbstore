@@ -894,6 +894,46 @@ hơn:**
   Mã đơn hàng trùng với report Dòng tiền cùng kênh đã có sẵn — **user từ
   chối, muốn tự nhớ xóa thủ công**. Không có code nào thay đổi ở mục này.
 
+## 40. [Hiệu năng] Lọc dữ liệu trên Dashboard bị chậm — gộp các request Supabase trùng lặp
+
+- **Phát hiện 2026-12-21** theo phản hồi của user: "thời gian lọc dữ liệu
+  bị mất rất nhiều thời gian".
+- **Nguyên nhân**: mỗi lần đổi bộ lọc, frontend bắn đồng thời 2-3 request
+  (`/summary` + `/summary/by-channel` + `/rows` hoặc `/rows/grouped`, xem
+  `applyFiltersAndRender`/`fetchAndRenderSummary` trong `frontend/js/
+  app.js`). Mỗi request lại **tự gọi riêng** `_all_ready_reports()` +
+  `_all_dashboard_sources()` ở `app/routers/dashboard.py` — tức là 8 lượt
+  gọi Supabase (PostgREST) độc lập mỗi request: `reports`,
+  `cashflow_reports`, `combo_reports`, `master_reports`,
+  `aff_channel_reports`, `sales_channels`, `inhouse_creator_handles`,
+  `adjustments_reports`. Kết quả: **1 lần đổi filter = 16-24 request
+  Supabase gần như cùng lúc**, trong khi dữ liệu các bảng này hầu như
+  không đổi giữa các lần lọc (chỉ đổi khi có report mới được upload/xoá/
+  remap) — càng nhiều report tích lũy qua các tháng, chi phí này càng lớn.
+- **Sửa**: thêm `_coalesced` (single-flight) trong `app/routers/
+  dashboard.py` — bọc quanh 8 hàm fetch Supabase không tham số kể trên, để
+  các lệnh gọi đồng thời (từ 2-3 request Dashboard bắn cùng lúc) dùng
+  chung 1 request Supabase đang chạy dở thay vì mỗi request tự bắn request
+  riêng. Cùng ý tưởng single-flight như `get_local_parquet_async` đã dùng
+  cho việc tải Parquet từ R2 (khoá theo `report_id`), ở đây khoá theo chính
+  hàm fetch (không có tham số). Khác với cache theo thời gian (TTL): cách
+  này **không bao giờ trả dữ liệu cũ** — ngay khi loạt request đồng thời
+  xong, lần gọi tiếp theo (không đồng thời) luôn fetch lại từ Supabase.
+- Không đổi công thức/logic nghiệp vụ nào — chỉ giảm số lượt gọi mạng dư
+  thừa. Test mới: `tests/test_dashboard_sources.py::
+  test_all_ready_reports_coalesces_concurrent_calls` (mô phỏng 3 lệnh gọi
+  đồng thời, xác nhận Supabase chỉ thực sự được gọi 1 lần; xác nhận lệnh
+  gọi sau đó, không đồng thời, vẫn fetch lại chứ không dùng kết quả cũ).
+- **Chưa đụng tới** (ghi nhận nhưng chưa sửa, rủi ro thấp hơn và đụng vùng
+  code Giá vốn vừa sửa ở mục 35): `_master_join` trong `app/
+  query_engine.py` hiện quét lại toàn bộ Master File 2-3 lần (1 lần cho
+  `mf_variant` nếu có cột `skuVariant`, và 2 lần riêng biệt — giống hệt
+  nhau — cho `mf_sku_as_variant`/`mf_parent`) mỗi lần dựng `orders_working`,
+  tức là mỗi request lại nhân thêm việc quét Master File dư thừa này.
+  Không sửa ngay vì tác động nhỏ hơn nhiều so với mục Supabase ở trên (Master
+  File thường chỉ vài trăm-vài nghìn dòng) và vùng này vừa được sửa lỗi
+  nghiêm trọng ở mục 35 — cần cẩn trọng nếu đụng lại.
+
 ## Việc còn để ngỏ (chưa làm, chờ thông tin)
 
 - **Đa kênh khác (Lazada,...)**: áp dụng cách làm tương tự mục 10/11 khi có
