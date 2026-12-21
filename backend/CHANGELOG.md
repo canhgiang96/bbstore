@@ -819,16 +819,40 @@ hơn:**
 - File chính: `frontend/index.html`, `frontend/js/app.js`
   (`exportPnlByChannelExcel`).
 
+## 37. [NGHIÊM TRỌNG] "Doanh số hoàn" của TikTok cộng trùng toàn bộ đơn Hủy chưa XK/Hủy sau XK
+
+- **Phát hiện 2026-12** từ báo cáo của user: dashboard tháng 11, Tổng
+  GMV + Doanh số hủy chưa XK + Doanh số hủy sau XK + Doanh số hoàn KHÔNG
+  bằng Doanh số — lệch nhiều nhất ở TikTok (lệch dương ~847 triệu, đúng
+  bằng tổng Hủy chưa XK + Hủy sau XK của TikTok tháng đó).
+- **Nguyên nhân** (xác nhận bằng file Đơn hàng TikTok thật 2026-12-07, 56
+  cột, 4.335 dòng — trước giờ chỉ có bản "Order ID"-only nên chưa kiểm tra
+  được): TikTok tự điền cột "Sku Quantity of return" = TOÀN BỘ số lượng
+  cho MỌI đơn bị hủy (kể cả "Hủy sau XK" — lý do "Giao gói hàng thất
+  bại"), dù không hề có hoàn trả thật — nhận biết qua cột riêng
+  "Cancelation/Return Type" = "Cancel" (phân biệt với "Return/Refund" —
+  698 dòng hoàn trả thật trong cùng file). "Doanh số hoàn" (công thức Giá
+  gốc × SL hoàn trả, không phụ thuộc trạng thái — xem mục quyết định
+  21/08/2026) vì vậy cộng trùng thêm 1 lần toàn bộ giá trị các đơn đã bị
+  hủy này.
+- **Đã sửa CHỈ RIÊNG cho TikTok** (theo yêu cầu của user — giữ nguyên hành
+  vi cho Shopee/kênh khác, vì không có bằng chứng Shopee gặp tình huống
+  tương tự): field mới `cancelOrReturnType` đọc cột "Cancelation/Return
+  Type" (chỉ TikTok có); khi giá trị = "Cancel" thì "Doanh số hoàn" của
+  dòng đó = 0, bỏ qua SL hoàn trả. Cột không tồn tại (Shopee, Report cũ)
+  → hành vi giữ nguyên y như trước.
+  - Verify bằng file thật: Doanh số = 3.207.745.000; GMV + Hủy chưa XK +
+    Hủy sau XK + Hoàn = 3.207.745.000 — khớp tuyệt đối (gap = 0) sau khi
+    sửa.
+  - File chính: `app/mapping.py` (field + keyword mới), `app/derive.py`
+    (`derive_row_fields`).
+
 ## Việc còn để ngỏ (chưa làm, chờ thông tin)
 
 - **Đa kênh khác (Lazada,...)**: áp dụng cách làm tương tự mục 10/11 khi có
   mẫu file thật.
 - **Voucher cho TikTok**: hiện luôn = 0, chưa rõ TikTok có cột nào tương
   đương "Mã giảm giá của Shop" (Shopee) không — xem mục 31.
-- **Kiểm tra Giá vốn TikTok**: không tìm được file Đơn hàng TikTok đầy đủ
-  cột (SKU/giá/số lượng) trong Downloads để spot-check — các file "Tất cả
-  đơn hàng-*.xlsx" gần đây chỉ có cột "Order ID" (export thiếu cột). Cần
-  file export đầy đủ để kiểm tra riêng phần TikTok.
 
 ## Cache-busting frontend
 

@@ -100,7 +100,18 @@ def derive_row_fields(row: dict, mapping: dict) -> dict:
     # user 2026-08-28: "Doanh số hoàn = Hoàn trả", not re-derived) — same
     # abs() normalization as returnedQty above, since the source file
     # stores "Hoàn trả" negative too.
-    hoan_amount = abs(to_number(get("refundAmount"))) if mapping.get("refundAmount") else original_price * returned_qty
+    # TikTok-only override: "Cancelation/Return Type" = "Cancel" means
+    # "Sku Quantity of return" is just TikTok echoing the full cancelled
+    # quantity, not a genuine return — confirmed against a real file
+    # 2026-12-07 (every "Đã hủy" row, 1024/1024, had this combination).
+    # "Return/Refund" (or the column simply not existing, e.g. Shopee)
+    # leaves the formula below untouched.
+    is_pure_cancel = strip_diacritics(get("cancelOrReturnType", "")).strip() == "cancel"
+    hoan_amount = (
+        0.0 if is_pure_cancel
+        else abs(to_number(get("refundAmount"))) if mapping.get("refundAmount")
+        else original_price * returned_qty
+    )
 
     status = str(get("status", "") or "").strip()
     cancel_reason = str(get("cancelReason", "") or "").strip()

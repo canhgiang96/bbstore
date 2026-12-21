@@ -149,6 +149,55 @@ def test_sku_parent_strips_variant_suffix():
     assert fields["sku"] == "A100"
 
 
+TIKTOK_MAPPING = {**MAPPING, "cancelOrReturnType": "Cancelation/Return Type"}
+
+
+def test_cancel_type_zeroes_out_hoan_amount_for_cancelled_tiktok_rows():
+    # Real bug found 2026-12-07 against a real TikTok "Tất cả đơn hàng"
+    # export: EVERY "Đã hủy" row (1024/1024, including "Hủy sau XK" ones)
+    # had "Sku Quantity of return" pre-filled to the row's full quantity,
+    # with "Cancelation/Return Type" = "Cancel" — TikTok always echoes a
+    # cancelled order's quantity there, it isn't a real return. Doanh số
+    # hoàn used to double-count these rows' full doanhSo a second time on
+    # top of Hủy chưa XK/Hủy sau XK (confirmed against real tháng 11/2026
+    # Tổng quan data: TikTok's "hoan" was too high by exactly its own Hủy
+    # chưa XK + Hủy sau XK total).
+    r = {
+        "Số lượng": 2, "Giá gốc": 100000,
+        "Số lượng sản phẩm được hoàn trả": 2,  # TikTok: full qty, not a real return
+        "Trạng Thái Đơn Hàng": "Đã hủy", "Lý do hủy": "Giao gói hàng thất bại",
+        "SKU phân loại hàng": "A100-1", "Cancelation/Return Type": "Cancel",
+    }
+    fields = derive_row_fields(r, TIKTOK_MAPPING)
+    assert fields["trangThai"] == "Hủy sau XK"  # cancellation itself still recognized
+    assert fields["hoanAmount"] == 0
+
+
+def test_cancel_type_return_refund_still_counts_hoan_amount():
+    # "Return/Refund" (a genuine return, not a cancellation) must keep
+    # counting normally — the override above is specific to "Cancel".
+    r = {
+        "Số lượng": 5, "Giá gốc": 30000,
+        "Số lượng sản phẩm được hoàn trả": 2,
+        "Trạng Thái Đơn Hàng": "Hoàn thành", "Lý do hủy": "",
+        "SKU phân loại hàng": "D400-3", "Cancelation/Return Type": "Return/Refund",
+    }
+    fields = derive_row_fields(r, TIKTOK_MAPPING)
+    assert fields["trangThai"] == "Hoàn 1 phần"
+    assert fields["hoanAmount"] == 60000  # 30000 * 2, unaffected
+
+
+def test_cancel_type_column_absent_keeps_old_behavior_eg_shopee():
+    # No "cancelOrReturnType" mapped at all (Shopee, and every Report
+    # converted before this field existed) — hoanAmount keeps counting
+    # regardless of trạng thái, same as test_summary_hoan_counts_returned_
+    # qty_regardless_of_final_status in test_query_engine.py.
+    r = row(2, 100000, 1, "Đã hủy", "Giao hàng thất bại")
+    fields = derive_row_fields(r, MAPPING)
+    assert fields["trangThai"] == "Hủy sau XK"
+    assert fields["hoanAmount"] == 100000
+
+
 def test_compute_discount_scales_by_actual_quantity():
     # Người bán trợ giá 10.000 / Số lượng 4 = 2.500/đơn vị; 1 đơn vị bị hoàn
     # nên Số lượng thực chỉ còn 3 -> Giảm giá trên dashboard = 2.500 x 3.

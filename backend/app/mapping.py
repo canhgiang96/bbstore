@@ -84,6 +84,15 @@ FIELDS = [
     Field("channelRaw", "Kênh bán hàng (trong file)"),
     Field("discountAmount", "Giảm giá (số tiền, đã tính sẵn theo dòng)"),
     Field("refundAmount", "Số tiền hoàn trả (đã tính sẵn theo dòng)"),
+    # TikTok-only, optional — "Cancel" vs "Return/Refund" on this column is
+    # how TikTok's own export tells a pure cancellation apart from a real
+    # return, confirmed against a real file 2026-12-07: ALL 1024 "Đã hủy"
+    # rows (including "Hủy sau XK" ones, reason "Giao gói hàng thất bại")
+    # had "Sku Quantity of return" pre-filled to the row's full Quantity
+    # with this column = "Cancel", not "Return/Refund" — TikTok always
+    # reports a cancelled order as if its whole quantity were "returned",
+    # which isn't a real return event. See derive_row_fields' use below.
+    Field("cancelOrReturnType", "Loại hủy/hoàn trả (TikTok)"),
 ]
 
 KEYWORDS = {
@@ -117,6 +126,7 @@ KEYWORDS = {
     "channelRaw": ["kenh ban hang"],
     "discountAmount": ["giam gia"],
     "refundAmount": ["hoan tra"],
+    "cancelOrReturnType": ["cancelation return type", "cancellation return type"],
 }
 
 IDENTIFIER_PREFIX = re.compile(r"^(sku|ma|id)\b")
