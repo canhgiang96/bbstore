@@ -38,7 +38,14 @@ which applies.
 TikTok's cashflow export also has non-"Đơn hàng" rows. "GMV thanh toán cho
 Quảng cáo TikTok" (store-level ad spend) stays excluded — not attributable
 to any order (confirmed its own "ID đơn hàng liên quan" is a placeholder,
-"/\t", on every real row). "Khoản bồi hoàn của nền tảng" (platform
+"/\t", on every real row). This row's own "Tổng số tiền quyết toán" is a
+real cash deduction (confirmed with the user 2026-12-21 against a real
+November file, 7 rows totaling -208,265,828đ) but is deliberately excluded
+from "tongTienDaThanhToan"/"Số tiền đã thu"/"Còn lại" too, not just from
+Phí sàn/Phí AFF — the user confirmed this spend is purely a cashflow item,
+unrelated to doanh thu, so it must not reduce that revenue-reconciliation
+KPI; it's also intentionally never surfaced anywhere on the Dashboard.
+"Khoản bồi hoàn của nền tảng" (platform
 compensation, e.g. TikTok's lost-package guarantee program) IS real
 settlement money for a specific order, just keyed by a separate "ID đơn
 hàng liên quan" column instead of the row's own "ID đơn hàng/điều chỉnh"
@@ -116,9 +123,12 @@ _REVENUE_EPSILON = 0.5
 #   row's own orderId column (see cashflow_excel_to_parquet below).
 # - "GMV thanh toán cho Quảng cáo TikTok" (store-level ad spend) stays
 #   excluded — confirmed not attributable to any order (its own
-#   "ID đơn hàng liên quan" is a placeholder, "/\t", on every real row).
+#   "ID đơn hàng liên quan" is a placeholder, "/\t", on every real row), and
+#   also deliberately excluded from "Tổng tiền đã thanh toán" (confirmed
+#   with the user 2026-12-21 — see module docstring).
 _CASHFLOW_ORDER_TRANSACTION_TYPE = "Đơn hàng"
 _CASHFLOW_COMPENSATION_TRANSACTION_TYPE = "Khoản bồi hoàn của nền tảng"
+_CASHFLOW_AD_SPEND_TRANSACTION_TYPE = "GMV thanh toán cho Quảng cáo TikTok"
 
 
 class CashflowMappingError(ValueError):
@@ -214,6 +224,8 @@ def cashflow_excel_to_parquet(file_like, sheet_name=0) -> tuple[bytes, int, dict
             order_id = str(row.get(order_col, "") or "").strip()
         elif row_type == _CASHFLOW_COMPENSATION_TRANSACTION_TYPE and related_order_col:
             order_id = str(row.get(related_order_col, "") or "").strip()
+        elif row_type == _CASHFLOW_AD_SPEND_TRANSACTION_TYPE:
+            continue  # cashflow-only, not revenue — see module docstring
         else:
             continue
         if not order_id:

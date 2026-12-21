@@ -847,6 +847,29 @@ hơn:**
   - File chính: `app/mapping.py` (field + keyword mới), `app/derive.py`
     (`derive_row_fields`).
 
+## 38. Kiểm tra lại Phí sàn TikTok + xác nhận GMV quảng cáo TikTok là khoản dòng tiền, không phải doanh thu
+
+- **Theo yêu cầu user ("kiểm tra lại phí sàn của kênh TikTok")**: verify lại
+  công thức Phí sàn TikTok (mục 11) bằng file Dòng tiền thật tháng 11
+  (`DT TIKTOK 1-30.11.xlsx`, sheet "Báo cáo" có sẵn số liệu tổng chính thức
+  của TikTok để đối chiếu). **Kết luận: công thức đúng** — chạy qua đúng
+  hàm `cashflow_excel_to_parquet`, Phí sàn (471.775.124) + Phí AFF
+  (26.047.023) + Thuế (23.732.003) = 521.554.150, khớp tuyệt đối với
+  "Tổng phí" TikTok tự báo cáo. Không có thay đổi code nào cho Phí sàn.
+- **Phát hiện kèm theo (không phải Phí sàn)**: 7 dòng "Loại giao dịch" =
+  "GMV thanh toán cho Quảng cáo TikTok" trong cùng file mang số tiền thật
+  ở cột "Tổng số tiền quyết toán" (-208.265.828đ riêng tháng 11) nhưng bị
+  loại hoàn toàn khỏi `included_rows` (không có Mã đơn hàng thật để join).
+  Đã hỏi user: khoản này có nên trừ vào "Số tiền đã thu"/"Còn lại" không?
+  **User xác nhận (2026-12-21)**: đây là khoản chi quảng cáo, bản chất chỉ
+  liên quan dòng tiền, KHÔNG liên quan doanh thu → giữ nguyên hành vi hiện
+  tại (không trừ vào Số tiền đã thu/Còn lại), và KHÔNG cần hiển thị bất kỳ
+  đâu trên Dashboard. Đã đặt tên hằng số riêng
+  (`_CASHFLOW_AD_SPEND_TRANSACTION_TYPE`) và bổ sung docstring xác nhận rõ
+  đây là quyết định có chủ đích, không phải lỗi bỏ sót — tránh nhầm là bug
+  cần sửa ở lần kiểm tra sau. Không đổi hành vi, 233 test vẫn pass.
+  - File chính: `app/cashflow_to_parquet.py`.
+
 ## Việc còn để ngỏ (chưa làm, chờ thông tin)
 
 - **Đa kênh khác (Lazada,...)**: áp dụng cách làm tương tự mục 10/11 khi có
