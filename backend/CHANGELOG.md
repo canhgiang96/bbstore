@@ -934,6 +934,30 @@ hơn:**
   File thường chỉ vài trăm-vài nghìn dòng) và vùng này vừa được sửa lỗi
   nghiêm trọng ở mục 35 — cần cẩn trọng nếu đụng lại.
 
+## 41. [Vận hành, không phải code bug] Đơn hàng có SKU combo bị nhảy double dòng trên Dữ liệu chi tiết
+
+- **Phát hiện 2026-12-21** theo báo cáo của user kèm ảnh chụp dashboard:
+  đơn TikTok `587486502082741977` (SKU "BD4558B-15") hiện **4 dòng** trên
+  bảng Dữ liệu chi tiết (D4558B x2, TK4094 x2) thay vì đúng 2 dòng.
+- **Nguyên nhân (xác nhận bằng cách chạy lại đúng `run_rows_query` trên
+  file Đơn hàng + Combo thật)**: "BD4558B-15" là 1 combo hợp lệ trong file
+  COMBO.xlsx (D4558B tỉ lệ 83,23% + TK4094 tỉ lệ 16,77% — TK4094 còn xuất
+  hiện trong 27 combo khác, đúng kiểu quà tặng kèm chung, không phải mapping
+  sai) — nổ đúng 2 dòng, tiền chia theo tỉ lệ cộng lại khớp tuyệt đối giá
+  gốc/giảm giá gốc của đơn. Việc bị nhân thành 4 dòng là do **có ≥ 2 report
+  Combo cùng tồn tại** trên hệ thống (ví dụ upload bản COMBO.xlsx cập nhật
+  nhưng không xóa bản cũ) — `_combo_join` trong `app/query_engine.py` LEFT
+  JOIN với TẤT CẢ report Combo đã upload (`_all_ready_combo_parquet_paths`),
+  không loại trừ report nào, nên 1 đơn khớp cả 2 report → mỗi report tự nổ
+  2 dòng → 4 dòng. Giống hệt lỗi "chồng report" ở mục 39, nhưng lần này ảnh
+  hưởng trực tiếp tới cả Dữ liệu chi tiết (không chỉ KPI tổng).
+- **Khác với Dòng tiền (period-based, có thể hợp lệ có nhiều report cùng
+  kênh nếu không chồng ngày)**: Combo là bảng ánh xạ SKU tĩnh, không có lý
+  do hợp lệ nào để cần ≥ 2 report Combo cùng hiệu lực.
+- User xác nhận hệ thống thật đang có ≥ 2 report Combo. Đã đề xuất sửa code
+  (chỉ dùng report Combo mới nhất) — **user từ chối, muốn tự xóa report
+  Combo cũ/trùng thủ công**. Không có code nào thay đổi ở mục này.
+
 ## Việc còn để ngỏ (chưa làm, chờ thông tin)
 
 - **Đa kênh khác (Lazada,...)**: áp dụng cách làm tương tự mục 10/11 khi có
